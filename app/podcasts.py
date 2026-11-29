@@ -4,7 +4,8 @@ Data lives under DATA_DIR (app data, never the owner's media folder):
   podcasts.sqlite3          shows, episodes, positions, settings
   episodes/<show>/<ep>.ext  downloaded audio (paths are stored relative to DATA_DIR)
   art/<show>.img            cached show artwork
-  art/ep/<ep>.img           cached episode artwork (the episode's own image or YouTube thumbnail, fetched on first view)
+  art/ep/<ep>.img           cached episode artwork (the episode's own image or YouTube thumbnail, fetched in the background)
+  art/thumb/<key>-<px>.jpg  resized copies of the two above, made once on first request (issue 37)
 """
 from __future__ import annotations
 
@@ -30,6 +31,12 @@ DB_PATH = DATA / 'podcasts.sqlite3'
 EPISODES_DIR = DATA / 'episodes'
 ART_DIR = DATA / 'art'
 EP_ART_DIR = ART_DIR / 'ep'
+THUMB_DIR = ART_DIR / 'thumb'
+# Issue 37: pictures are served at the size they are shown, never the feed's 3000 px original. size=160 rows/chips,
+# 240 cards, and the plain art URL (Now playing, the phone's lock-screen player) is capped at 720.
+ART_SIZES = (160, 240, 720)
+ART_DEFAULT_SIZE = 720
+EP_ART_PREFETCH_PER_SHOW = 30  # the background worker fetches pictures for each show's newest episodes
 EP_ART_RETRY_SECONDS = 24 * 3600  # an episode whose own image could not be fetched falls back to the show art for a day
 YT_GUID = re.compile(r'^yt:([A-Za-z0-9_-]{11})$')
 MB = 1024 * 1024
@@ -62,6 +69,7 @@ MIME.update({'mp3': 'audio/mpeg', 'm4a': 'audio/mp4', 'm4b': 'audio/mp4', 'oga':
 
 wake_refresh = threading.Event()
 wake_download = threading.Event()
+wake_art = threading.Event()
 _db_lock = threading.RLock()
 _started = False
 _state = {'last_refresh': 0, 'refreshing': False, 'downloading': None}
@@ -137,6 +145,7 @@ def init():
     EPISODES_DIR.mkdir(exist_ok=True)
     ART_DIR.mkdir(exist_ok=True)
     EP_ART_DIR.mkdir(exist_ok=True)
+    THUMB_DIR.mkdir(exist_ok=True)
     c = connect()
     try:
         c.executescript(SCHEMA)
@@ -446,6 +455,7 @@ def subscribe(url, auto_download=None):
     sid = write(add)
     threading.Thread(target=_cache_art, args=(sid,), daemon=True).start()
     wake_download.set()
+    wake_art.set()
     row = q('SELECT * FROM shows WHERE id=?', (sid,), one=True)
     return {'already_subscribed': False, 'show': show_dict(row, _counts(sid))}
 
@@ -501,6 +511,7 @@ def refresh_show(sid):
         threading.Thread(target=_cache_art, args=(sid,), daemon=True).start()
     if new:
         wake_download.set()
+        wake_art.set()  # new episodes' pictures are fetched now, in the background (issue 37)
     return {'show_id': sid, 'ok': True, 'new_episodes': len(new)}
 
 
@@ -542,18 +553,84 @@ def _cache_art(sid):
     tmp.write_bytes(body)
     os.replace(tmp, path)
     (ART_DIR / f'{sid}.type').write_text(ctype)
+    _drop_thumbs(f's{sid}')
     write(lambda c: c.execute('UPDATE shows SET art_file=? WHERE id=?', (_rel(path), sid)))
+    for px in (160, ART_DEFAULT_SIZE):
+        _thumb(path, f's{sid}', px)
 
 
-def art(sid):
+def art_size(raw):
+    """The served size for a ?size= value: one of ART_SIZES, the default for anything else."""
+    try:
+        n = int(raw)
+    except (TypeError, ValueError):
+        return ART_DEFAULT_SIZE
+    return n if n in ART_SIZES else ART_DEFAULT_SIZE
+
+
+_thumb_gate = threading.BoundedSemaphore(2)  # resizing a 3000 px JPEG is cheap, but never more than two at once
+
+
+def _drop_thumbs(key):
+    for px in ART_SIZES:
+        (THUMB_DIR / f'{key}-{px}.jpg').unlink(missing_ok=True)
+
+
+def _thumb(src, key, px):
+    """-> bytes of a JPEG whose short side is px, made once and cached under art/thumb/; None when the original is
+    already that small or cannot be resized (no Pillow, unreadable file): the caller serves the original then."""
+    dst = THUMB_DIR / f'{key}-{px}.jpg'
+    try:
+        if dst.is_file() and dst.stat().st_mtime >= src.stat().st_mtime:
+            return dst.read_bytes()
+    except OSError:
+        return None
+    try:
+        from PIL import Image
+    except ImportError:
+        return None
+    Image.MAX_IMAGE_PIXELS = 64_000_000  # bigger is a broken or hostile file: serve the (5 MB capped) original
+    with _thumb_gate:
+        try:
+            with Image.open(src) as im:
+                w, h = im.size
+                scale = px / min(w, h)
+                if scale >= 1:
+                    return None
+                size = (max(1, round(w * scale)), max(1, round(h * scale)))
+                im.draft('RGB', size)  # JPEG: decode at 1/2, 1/4 or 1/8 scale, so a 3000 px picture costs little
+                if im.mode in ('RGBA', 'LA', 'P', 'PA'):
+                    rgba = im.convert('RGBA')
+                    flat = Image.new('RGB', rgba.size, (255, 255, 255))
+                    flat.paste(rgba, mask=rgba.getchannel('A'))
+                    im2 = flat
+                else:
+                    im2 = im.convert('RGB')
+                im2 = im2.resize(size, Image.LANCZOS)
+                THUMB_DIR.mkdir(parents=True, exist_ok=True)
+                tmp = THUMB_DIR / f'.{key}-{px}.{threading.get_ident()}.tmp'
+                im2.save(tmp, 'JPEG', quality=82, optimize=True, progressive=True)
+                os.replace(tmp, dst)
+                return dst.read_bytes()
+        except Exception:  # a picture the resizer can't read is still served as it came
+            return None
+
+
+def _serve(path, tfile, key, px):
+    data = _thumb(path, key, px)
+    if data is not None:
+        return data, 'image/jpeg'
+    return path.read_bytes(), (tfile.read_text() if tfile.is_file() else 'image/jpeg')
+
+
+def art(sid, px=ART_DEFAULT_SIZE):
     row = q('SELECT art_file FROM shows WHERE id=?', (sid,), one=True)
     if not row or not row['art_file']:
         raise Problem(404, 'No artwork.')
     path = (DATA / row['art_file']).resolve()
     if ART_DIR.resolve() not in path.parents or not path.is_file():
         raise Problem(404, 'No artwork.')
-    t = ART_DIR / f'{sid}.type'
-    return path.read_bytes(), (t.read_text() if t.is_file() else 'image/jpeg')
+    return _serve(path, ART_DIR / f'{sid}.type', f's{sid}', px)
 
 
 def _youtube_id(guid):
@@ -588,44 +665,138 @@ def _ep_art_lock(eid):
         return _ep_art_locks.setdefault(eid, threading.Lock())
 
 
-def episode_art(eid):
-    """The episode's own picture (issue 27): its feed image, or for a YouTube video the 16:9 thumbnail
-    (maxresdefault, else hqdefault). Fetched once and cached under art/ep/; the show artwork when there is none."""
-    r = q('SELECT e.id, e.show_id, e.guid, e.image_url, s.feed_url FROM episodes e JOIN shows s ON s.id=e.show_id WHERE e.id=?', (eid,), one=True)
+def _ep_art_paths(eid):
+    return EP_ART_DIR / f'{eid}.img', EP_ART_DIR / f'{eid}.type', EP_ART_DIR / f'{eid}.none'
+
+
+def _ep_art_due(eid):
+    path, _, none = _ep_art_paths(eid)
+    return not path.is_file() and not (none.is_file() and time.time() - none.stat().st_mtime < EP_ART_RETRY_SECONDS)
+
+
+def fetch_episode_art(eid):
+    """Fetch and cache one episode's own picture (issue 27): its feed image, or for a YouTube video the 16:9 thumbnail
+    (maxresdefault, else hqdefault). Runs in the art worker (issue 37), never while a screen waits."""
+    r = q('SELECT e.id, e.guid, e.image_url, s.feed_url FROM episodes e JOIN shows s ON s.id=e.show_id WHERE e.id=?', (eid,), one=True)
     if not r:
-        raise Problem(404, 'Episode not found.')
-    path, tfile, none = EP_ART_DIR / f'{eid}.img', EP_ART_DIR / f'{eid}.type', EP_ART_DIR / f'{eid}.none'
+        return
+    path, tfile, none = _ep_art_paths(eid)
     vid = _youtube_id(r['guid'])
     with _ep_art_lock(eid):
-        if not path.is_file() and not (none.is_file() and time.time() - none.stat().st_mtime < EP_ART_RETRY_SECONDS):
-            urls = []
-            if vid:
-                urls = [f'https://i.ytimg.com/vi/{vid}/maxresdefault.jpg', f'https://i.ytimg.com/vi/{vid}/hqdefault.jpg']
-            if r['image_url'] and r['image_url'] not in urls:
-                urls.append(r['image_url'])
-            got = None
-            for url in urls:
-                got = _fetch_image(url, bool(vid) or youtube.is_feed(r['feed_url']))
-                if got:
-                    break
-            EP_ART_DIR.mkdir(parents=True, exist_ok=True)
+        if not _ep_art_due(eid):
+            return
+        urls = []
+        if vid:
+            urls = [f'https://i.ytimg.com/vi/{vid}/maxresdefault.jpg', f'https://i.ytimg.com/vi/{vid}/hqdefault.jpg']
+        if r['image_url'] and r['image_url'] not in urls:
+            urls.append(r['image_url'])
+        got = None
+        for url in urls:
+            got = _fetch_image(url, bool(vid) or youtube.is_feed(r['feed_url']))
             if got:
-                tmp = EP_ART_DIR / f'.{eid}.tmp'
-                tmp.write_bytes(got[0])
-                os.replace(tmp, path)
-                tfile.write_text(got[1])
-                none.unlink(missing_ok=True)
-            else:
-                none.write_text('')
-        if path.is_file():
-            return path.read_bytes(), (tfile.read_text() if tfile.is_file() else 'image/jpeg')
-    return art(r['show_id'])
+                break
+        EP_ART_DIR.mkdir(parents=True, exist_ok=True)
+        if got:
+            tmp = EP_ART_DIR / f'.{eid}.tmp'
+            tmp.write_bytes(got[0])
+            os.replace(tmp, path)
+            tfile.write_text(got[1])
+            none.unlink(missing_ok=True)
+            _drop_thumbs(f'e{eid}')
+        else:
+            none.write_text('')
+    if path.is_file():
+        _thumb(path, f'e{eid}', 160)  # the row size, so the first screen reads it straight from disk
+
+
+def episode_art(eid, px=ART_DEFAULT_SIZE):
+    """-> (bytes, content type, final). The episode's cached picture at px; the show artwork when it has none. A picture
+    not fetched yet is queued for the art worker and the show artwork is served meanwhile (final=False: short cache)."""
+    r = q('SELECT id, show_id FROM episodes WHERE id=?', (eid,), one=True)
+    if not r:
+        raise Problem(404, 'Episode not found.')
+    path, tfile, _ = _ep_art_paths(eid)
+    if path.is_file():
+        return (*_serve(path, tfile, f'e{eid}', px), True)
+    final = not _ep_art_due(eid)
+    if not final:
+        want_episode_art(eid)
+    return (*art(r['show_id'], px), final)
+
+
+_art_queue = []  # episode ids a screen asked for before their picture was fetched; served before the backfill
+_art_queue_lock = threading.Lock()
+
+
+def want_episode_art(eid):
+    with _art_queue_lock:
+        if eid not in _art_queue:
+            _art_queue.append(eid)
+            del _art_queue[:-500]
+    wake_art.set()
+
+
+def _art_backlog():
+    """Episodes whose own picture should be on disk before anyone looks: each show's newest episodes, Up next and
+    anything started, newest first."""
+    rows = q("SELECT id, guid, image_url, inbox, position, played, rn FROM (SELECT id, guid, image_url, inbox, position, played, "
+             'published, ROW_NUMBER() OVER (PARTITION BY show_id ORDER BY published DESC) rn FROM episodes WHERE skipped=0) '
+             'ORDER BY published DESC')
+    out = []
+    for r in rows:
+        if not (r['image_url'] or _youtube_id(r['guid'])):
+            continue
+        if r['rn'] <= EP_ART_PREFETCH_PER_SHOW or r['inbox'] or (r['position'] and not r['played']):
+            if _ep_art_due(r['id']):
+                out.append(r['id'])
+    return out
+
+
+def _next_wanted():
+    with _art_queue_lock:
+        return _art_queue.pop(0) if _art_queue else None
+
+
+def _fetch_art_safely(eid):
+    try:
+        fetch_episode_art(eid)
+    except Exception:  # never retry a broken one in a tight loop: it falls back to the show art for a day
+        try:
+            EP_ART_DIR.mkdir(parents=True, exist_ok=True)
+            _ep_art_paths(eid)[2].write_text('')
+        except OSError:
+            pass
+
+
+def _art_loop():
+    time.sleep(2)
+    last = None
+    while True:
+        try:
+            eid = _next_wanted()
+            if eid is not None:
+                _fetch_art_safely(eid)
+                continue
+            backlog = _art_backlog()
+            if backlog and backlog == last:  # nothing could be saved (disk full?): try again later
+                backlog = []
+            last = backlog
+            for eid in backlog:
+                while (wanted := _next_wanted()) is not None:  # a screen waiting on a picture goes first
+                    _fetch_art_safely(wanted)
+                _fetch_art_safely(eid)
+            if not backlog:
+                wake_art.wait(300)
+                wake_art.clear()
+        except Exception:  # never let the worker die
+            time.sleep(5)
 
 
 def _drop_episode_art(ids):
     for eid in ids:
         for ext in ('img', 'type', 'none'):
             (EP_ART_DIR / f'{eid}.{ext}').unlink(missing_ok=True)
+        _drop_thumbs(f'e{eid}')
 
 
 def unsubscribe(sid, undo=False):
@@ -648,6 +819,7 @@ def unsubscribe(sid, undo=False):
     shutil.rmtree(EPISODES_DIR / str(sid), ignore_errors=True)
     for name in (f'{sid}.img', f'{sid}.type'):
         (ART_DIR / name).unlink(missing_ok=True)
+    _drop_thumbs(f's{sid}')
     return {'unsubscribed': sid, 'title': row['title']}
 
 
@@ -1265,6 +1437,7 @@ def start_workers():
     _started = True
     threading.Thread(target=_download_loop, name='downloads', daemon=True).start()
     threading.Thread(target=_refresh_loop, name='refresh', daemon=True).start()
+    threading.Thread(target=_art_loop, name='art', daemon=True).start()
 
 
 # ------------------------------------------------------------------ status

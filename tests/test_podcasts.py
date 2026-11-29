@@ -5,6 +5,7 @@ import json
 import re
 import os
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -1703,7 +1704,7 @@ def test_friendly_phone_pass():
     assert '  .pc-ep .pc-meta-show { flex: 1 0 100%; }' in css
     assert '  .pc-ep .pc-meta-show + .pc-meta-sep { display: none; }' in css
     assert 'calc(100vh - 556px)' in css and '@media (pointer: coarse) { .pc-link { min-height: 44px; } }' in css
-    assert "W.ready({ name: 'wizard-podcasts', version: '0.5.15' })" in js
+    assert "W.ready({ name: 'wizard-podcasts', version: '0.5.16' })" in js
     node = shutil.which('node')
     if not node:
         import pytest
@@ -1880,11 +1881,19 @@ def test_episode_art_fetched_cached_and_falls_back(monkeypatch):
             return FakeResp(200, b'PNGown', {'Content-Type': 'image/png'}, url)
         return fake_open(url, headers, timeout, method, allow)
     monkeypatch.setattr(P.netfetch, 'open_url', opener)
+    # Issue 37: the pictures are fetched by the background art worker (new episodes after a refresh, or one a screen
+    # asked for), never while the request waits; meanwhile the request gets the show art (none here: 404) at once.
+    for key in ('yt', 'own', 'plain'):
+        assert req('GET', f'/api/episodes/{ids[key]}/art')[0].status in (200, 404)
+    assert wait_for(lambda: all(not P._ep_art_due(ids[k]) for k in ('yt', 'own', 'plain')))
     # YouTube: the 16:9 maxres thumbnail first, hqdefault when it is missing; only from YouTube's image hosts
     r, d = req('GET', f'/api/episodes/{ids["yt"]}/art')
     assert r.status == 200 and d == b'\xff\xd8hq' and r.getheader('Content-Type') == 'image/jpeg'
-    assert [u for u, _ in seen] == ['https://i.ytimg.com/vi/Qxor6jpfSiU/maxresdefault.jpg', 'https://i.ytimg.com/vi/Qxor6jpfSiU/hqdefault.jpg']
-    assert all(ok for _, ok in seen)
+    assert r.getheader('Cache-Control') == 'private, max-age=86400'
+    yt_urls = [u for u, _ in seen if 'Qxor6jpfSiU' in u]
+    pair = ['https://i.ytimg.com/vi/Qxor6jpfSiU/maxresdefault.jpg', 'https://i.ytimg.com/vi/Qxor6jpfSiU/hqdefault.jpg']
+    assert yt_urls and yt_urls == pair * (len(yt_urls) // 2)  # earlier tests' copies of the video may be fetched too
+    assert all(ok for u, ok in seen if 'Qxor6jpfSiU' in u)
     # cached: no second fetch
     seen.clear()
     assert req('GET', f'/api/episodes/{ids["yt"]}/art')[1] == b'\xff\xd8hq' and seen == []
@@ -1984,3 +1993,152 @@ def test_phone_player_unit():
         pytest.skip('node not installed')
     r = subprocess.run([node, '--test', str(ROOT / 'tests/phone_player.test.cjs')], capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stdout[-4000:] + r.stderr[-2000:]
+
+
+# ------------------------------------------------------------------ issue 37: small artwork, fetched in the background
+
+def _sub37(name):
+    url = f'https://feeds.example.com/{name}.xml'
+    FEEDS[url] = RSS.replace(b'<itunes:image href="https://example.com/art.jpg"/>', b'')  # no show art fetch racing the test
+    return json.loads(req('POST', '/api/subscribe', {'url': url, 'auto_download': False})[1])['show']['id']
+
+
+def _jpeg(w, h, color=(200, 30, 60)):
+    Image = pytest.importorskip('PIL.Image')
+    import io
+    buf = io.BytesIO()
+    Image.new('RGB', (w, h), color).save(buf, 'JPEG', quality=95)
+    return buf.getvalue()
+
+
+def _size_of(data):
+    from PIL import Image
+    import io
+    with Image.open(io.BytesIO(data)) as im:
+        return im.format, im.size
+
+
+def test_show_art_served_small_and_cached():
+    """Rows ask for 160 px, cards 240 px; the plain URL (Now playing, the phone's player) is capped at 720 px.
+    A 3000 px original is never sent; the copies are made once and kept under art/thumb/."""
+    big = _jpeg(3000, 3000)
+    sid = _sub37('thumbs37')
+    art = P.ART_DIR / f'{sid}.img'
+    art.write_bytes(big)
+    (P.ART_DIR / f'{sid}.type').write_text('image/jpeg')
+    P.write(lambda c: c.execute('UPDATE shows SET art_file=? WHERE id=?', (P._rel(art), sid)))
+    for q, want in (('?size=160', 160), ('?size=240', 240), ('', 720), ('?size=9999', 720), ('?size=x', 720)):
+        r, d = req('GET', f'/api/shows/{sid}/art{q}')
+        assert r.status == 200 and r.getheader('Content-Type') == 'image/jpeg'
+        assert _size_of(d) == ('JPEG', (want, want)), q
+    r, d = req('GET', f'/api/shows/{sid}/art?size=160')
+    assert len(d) < 20_000 < len(big)
+    thumb = P.THUMB_DIR / f's{sid}-160.jpg'
+    assert thumb.is_file() and thumb.read_bytes() == d
+    # a new original replaces its copies
+    os.utime(art, (time.time() + 5, time.time() + 5))
+    art.write_bytes(_jpeg(1000, 1000, (0, 0, 255)))
+    os.utime(art, (time.time() + 5, time.time() + 5))
+    assert _size_of(req('GET', f'/api/shows/{sid}/art?size=160')[1]) == ('JPEG', (160, 160))
+    assert _size_of(req('GET', f'/api/shows/{sid}/art')[1]) == ('JPEG', (720, 720))
+    # an original already smaller than asked is sent as it is; one the resizer can't read too
+    small = _jpeg(100, 100)
+    art.write_bytes(small)
+    os.utime(art, (time.time() + 10, time.time() + 10))
+    assert req('GET', f'/api/shows/{sid}/art?size=160')[1] == small
+    art.write_bytes(b'\xff\xd8broken')
+    os.utime(art, (time.time() + 20, time.time() + 20))
+    assert req('GET', f'/api/shows/{sid}/art?size=160')[1] == b'\xff\xd8broken'
+    P.unsubscribe(sid, undo=True)
+    assert not list(P.THUMB_DIR.glob(f's{sid}-*'))
+
+
+def test_wide_episode_art_keeps_its_shape_and_short_side():
+    """A 16:9 YouTube thumbnail keeps 16:9; its short side is the asked size, so a 52 px row stays sharp."""
+    pytest.importorskip('PIL.Image')
+    eid = 424242
+    P.EP_ART_DIR.mkdir(parents=True, exist_ok=True)
+    src = P.EP_ART_DIR / f'{eid}.img'
+    src.write_bytes(_jpeg(1280, 720))
+    data = P._thumb(src, f'e{eid}', 160)
+    assert _size_of(data) == ('JPEG', (284, 160))
+    assert P._thumb(src, f'e{eid}', 720) is None  # short side already 720: the original
+    P._drop_episode_art([eid])
+    assert not src.exists() and not (P.THUMB_DIR / f'e{eid}-160.jpg').exists()
+
+
+def test_art_sizes_parse():
+    assert [P.art_size(v) for v in ('160', '240', '720', None, '', '0', '-1', '3000', 'abc')] == [160, 240, 720, 720, 720, 720, 720, 720, 720]
+
+
+def test_episode_art_never_waits_on_the_publisher(monkeypatch):
+    """A row whose picture is not fetched yet gets the show art at once (short cache) and the art worker fetches it."""
+    sid = _sub37('slowart37')
+    art = P.ART_DIR / f'{sid}.img'
+    art.write_bytes(b'SHOWART37')
+    P.write(lambda c: c.execute('UPDATE shows SET art_file=? WHERE id=?', (P._rel(art), sid)))
+    eid = P.write(lambda c: c.execute("INSERT INTO episodes(show_id, guid, title, published, enclosure_url, image_url, first_seen) "
+                                      "VALUES(?,?,?,?,?,?,?)", (sid, 'g37', 'Slow art', 1, 'https://example.com/e37.mp3',
+                                                                'https://example.com/slow-art37.jpg', 1)).lastrowid)
+    gate = threading.Event()
+
+    def opener(url, headers=None, timeout=20, method='GET', allow=None):
+        if url.endswith('slow-art37.jpg'):
+            gate.wait(10)
+            return FakeResp(200, b'\xff\xd8own37', {'Content-Type': 'image/jpeg'}, url)
+        return fake_open(url, headers, timeout, method, allow)
+    monkeypatch.setattr(P.netfetch, 'open_url', opener)
+    t0 = time.time()
+    r, d = req('GET', f'/api/episodes/{eid}/art?size=160')
+    assert time.time() - t0 < 2 and r.status == 200 and d == b'SHOWART37'
+    assert r.getheader('Cache-Control') == 'private, max-age=60'
+    gate.set()
+    assert wait_for(lambda: (P.EP_ART_DIR / f'{eid}.img').is_file())
+    r, d = req('GET', f'/api/episodes/{eid}/art?size=160')
+    assert d == b'\xff\xd8own37' and r.getheader('Cache-Control') == 'private, max-age=86400'
+    P.unsubscribe(sid, undo=True)
+
+
+def test_new_episodes_art_fetched_with_the_refresh(monkeypatch):
+    """After a refresh adds episodes, their pictures are fetched in the background before anyone opens the feed."""
+    sid = _sub37('bgart37')
+    eid = P.write(lambda c: c.execute("INSERT INTO episodes(show_id, guid, title, published, enclosure_url, image_url, first_seen) "
+                                      "VALUES(?,?,?,?,?,?,?)", (sid, 'bg37', 'Bg art', int(time.time()), 'https://example.com/bg37.mp3',
+                                                                'https://example.com/bg-art37.jpg', 1)).lastrowid)
+
+    def opener(url, headers=None, timeout=20, method='GET', allow=None):
+        if url.endswith('bg-art37.jpg'):
+            return FakeResp(200, b'\xff\xd8bg37', {'Content-Type': 'image/jpeg'}, url)
+        return fake_open(url, headers, timeout, method, allow)
+    monkeypatch.setattr(P.netfetch, 'open_url', opener)
+    P.wake_art.set()
+    assert wait_for(lambda: (P.EP_ART_DIR / f'{eid}.img').is_file())
+    P.unsubscribe(sid, undo=True)
+
+
+def test_page_asks_for_art_at_its_drawn_size():
+    js = (ROOT / 'web' / 'app.js').read_text()
+    body = js.split('function artSize(img)')[1].split('function art(img, url)')[0]
+    src = 'function artSize(img)' + body + 'module.exports = { artSize, artUrl };'
+    probe = ROOT / 'tests' / '.art37.cjs'
+    probe.write_text(src)
+    try:
+        out = subprocess.run(['node', '-e', f"""
+const m = require({json.dumps(str(probe))});
+const img = (...c) => ({{ classList: {{ contains: x => c.includes(x) }} }});
+console.log(JSON.stringify([
+  m.artUrl('api/shows/3/art', m.artSize(img('pc-art', 'pc-art-row'))),
+  m.artUrl('api/episodes/9/art', m.artSize(img('pc-chip-art'))),
+  m.artUrl('api/shows/3/art', m.artSize(img('pc-art', 'pc-art-xl'))),
+  m.artUrl('api/shows/3/art', m.artSize(img('pc-art', 'pc-art-lg'))),
+  m.artUrl('https://is1-ssl.mzstatic.com/image/thumb/P/v4/a/b.jpg/600x600bb.jpg', m.artSize(img('pc-art', 'pc-art-card'))),
+  m.artUrl('https://yt3.ggpht.com/x=s88', 160), m.artUrl('', 160)]));
+"""], capture_output=True, text=True, timeout=30)
+    finally:
+        probe.unlink(missing_ok=True)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == ['api/shows/3/art?size=160', 'api/episodes/9/art?size=160', 'api/shows/3/art', 'api/shows/3/art',
+                                      'https://is1-ssl.mzstatic.com/image/thumb/P/v4/a/b.jpg/240x240bb.jpg',
+                                      'https://yt3.ggpht.com/x=s88', '']
+    # chips and Discover cards go through art() too
+    assert "art(img, show.artwork); b.append(img);" in js and "img.referrerPolicy = 'no-referrer'; art(img, item.artwork);" in js

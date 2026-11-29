@@ -38,6 +38,13 @@ the feed, episode page, Now playing, mini player and lock screen, falling back t
 episode's full notes under the controls; YouTube episodes and video enclosures get a Video button that plays the video
 in place of the cover from the current second and hands the second back to the audio.
 
+Pictures load small (0.5.16, #37): the box makes a resized copy of each show and episode picture once (Pillow) and
+serves it at the size it is drawn: `api/shows/<id>/art?size=160` (rows, chips, lists), `?size=240` (cards), and the
+plain `art` URL (Now playing, episode page, the phone's lock screen) capped at 720 px, never the feed's 3000 px
+original. Apple directory pictures in Discover and search are asked for at the same sizes. Episode pictures are fetched
+in the background after each feed check (each show's newest 30 episodes, Up next and started ones); a row whose
+picture is not fetched yet shows the show's picture at once instead of waiting on the publisher.
+
 `friendly-phone` (Friendlier on a phone, #18) was approved in 0.5.9 and is always on:
 on a phone, feed rows give the show name its own line and rows under a day heading show just the time; the full player
 fits one phone screen (cover gives way, eight speeds in one row); the Discover hint reads "Search shows or paste a
