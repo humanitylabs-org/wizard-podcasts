@@ -22,7 +22,7 @@ from podcasts import Problem  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 APP_ID = 'wizard-podcasts'
-VERSION = '0.5.15'
+VERSION = '0.5.16'
 PORT = int(os.environ.get('PORT', '9207'))
 PREFIX = '/' + APP_ID
 STATIC_TYPES = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -364,7 +364,7 @@ class Handler(BaseHTTPRequestHandler):
             if m and m.group(2) in (None, 'art'):
                 sid = int(m.group(1))
                 if m.group(2) == 'art':
-                    data, ctype = P.art(sid)
+                    data, ctype = P.art(sid, P.art_size(self.query().get('size')))
                     return self.send(200, data, ctype, cache='private, max-age=86400')
                 qs = self.query()
                 return self.send(200, P.show_detail(sid, int(qs.get('limit', '100')), int(qs.get('offset', '0'))))
@@ -374,8 +374,9 @@ class Handler(BaseHTTPRequestHandler):
                 if m.group(2) == 'audio':
                     return self.audio(eid)
                 if m.group(2) == 'art':
-                    data, ctype = P.episode_art(eid)
-                    return self.send(200, data, ctype, cache='private, max-age=86400')
+                    # issue 37: never waits on the publisher; until the picture is fetched, the show art (short cache)
+                    data, ctype, final = P.episode_art(eid, P.art_size(self.query().get('size')))
+                    return self.send(200, data, ctype, cache='private, max-age=86400' if final else 'private, max-age=60')
                 return self.send(200, P.episode(eid))
             if path == '/mcp':
                 return self.send(405, {'error': 'Use POST /mcp.'})

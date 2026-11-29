@@ -1,5 +1,7 @@
 FROM python:3.12-alpine@sha256:e6dae589c1c05976188fd3bd019afd091445fc533ed2ea29001beddc7368a9c8
 WORKDIR /app
+# Pillow makes the small artwork copies rows and cards load (issue 37); prebuilt musllinux wheel, no compiler
+RUN pip install --no-cache-dir --only-binary=:all: Pillow==12.0.0
 COPY app/*.py /app/app/
 COPY web /app/web
 COPY icon.png /app/icon.png

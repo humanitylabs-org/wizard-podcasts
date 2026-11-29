@@ -183,8 +183,21 @@ function icon(name) {
   s.innerHTML = paths[name];
   return s;
 }
+// Issue 37: every picture is asked for at about the size it is drawn (3x for phone screens). The box makes and caches
+// 160 px copies for rows and chips and 240 px for cards; the plain art URL (Now playing, show and episode pages, the
+// phone's player) is capped at 720 px. Apple directory pictures (Discover, search) are asked for at the same sizes.
+function artSize(img) {
+  const c = img.classList;
+  if (c.contains('pc-art-xl') || c.contains('pc-art-lg')) return 0;
+  return c.contains('pc-art-card') ? 240 : 160;
+}
+function artUrl(url, px) {
+  if (!url || !px) return url;
+  if (/^api\/(?:episodes|shows)\/\d+\/art$/.test(url)) return url + '?size=' + px;
+  return url.replace(/^(https:\/\/[^/?#]+\.mzstatic\.com\/[^?#]*\/)\d+x\d+[a-z]*\.(?:jpg|png|webp)$/, '$1' + px + 'x' + px + 'bb.jpg');
+}
 function art(img, url) {
-  if (url) { img.src = url; img.hidden = false; } else { img.removeAttribute('src'); img.hidden = true; }
+  if (url) { img.src = artUrl(url, artSize(img)); img.hidden = false; } else { img.removeAttribute('src'); img.hidden = true; }
 }
 function showName(id, fallback) { const s = state.shows.find(x => x.id === id); return s ? s.short_title || s.title : fallback || ''; }
 
@@ -437,7 +450,7 @@ function filterChip(show) {
   b.type = 'button';
   const label = show ? show.short_title || show.title : 'All shows';
   if (show) {
-    if (show.artwork) { const img = el('img', 'pc-chip-art'); img.alt = ''; img.loading = 'lazy'; img.src = show.artwork; b.append(img); }
+    if (show.artwork) { const img = el('img', 'pc-chip-art'); img.alt = ''; img.loading = 'lazy'; art(img, show.artwork); b.append(img); }
     else { const ph = el('span', 'pc-chip-art pc-chip-ph', (label || '?').slice(0, 1)); ph.setAttribute('aria-hidden', 'true'); b.append(ph); }
     b.dataset.show = show.id;
     b.title = show.title;
@@ -736,7 +749,7 @@ function cardRow(item) {
   const open = el('button', 'pc-card-open');
   open.type = 'button';
   let img;
-  if (item.artwork) { img = el('img', 'pc-art pc-art-card'); img.alt = ''; img.loading = 'lazy'; img.referrerPolicy = 'no-referrer'; img.src = item.artwork; }
+  if (item.artwork) { img = el('img', 'pc-art pc-art-card'); img.alt = ''; img.loading = 'lazy'; img.referrerPolicy = 'no-referrer'; art(img, item.artwork); }
   else { img = el('span', 'pc-art pc-art-card pc-chip-ph', (item.title || '?').slice(0, 1)); img.setAttribute('aria-hidden', 'true'); }
   const text = el('span', 'pc-card-text');
   text.append(el('b', 'pc-card-name', item.title), el('small', 'pc-reason', item.reason));
@@ -1708,7 +1721,7 @@ $('pl-video').onclick = () => { if (vid.on) stopVideo(true); else startVideo(); 
 if (!W) {
   say('Wizard system functions are unavailable. Open Podcasts through Wizard.', 'error');
 } else {
-  W.ready({ name: 'wizard-podcasts', version: '0.5.15' });
+  W.ready({ name: 'wizard-podcasts', version: '0.5.16' });
   // Domain Back: close the page on top (show, episode, player), then Discover -> My feed; at My feed the core decides.
   W.back.register({ canGoBack: () => state.stack.length > 0 || state.tab !== 'feed', back: () => popView() });
 }
