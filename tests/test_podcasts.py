@@ -1704,7 +1704,7 @@ def test_friendly_phone_pass():
     assert '  .pc-ep .pc-meta-show { flex: 1 0 100%; }' in css
     assert '  .pc-ep .pc-meta-show + .pc-meta-sep { display: none; }' in css
     assert 'calc(100vh - 556px)' in css and '@media (pointer: coarse) { .pc-link { min-height: 44px; } }' in css
-    assert "W.ready({ name: 'wizard-podcasts', version: '0.5.16' })" in js
+    assert "W.ready({ name: 'wizard-podcasts', version: '0.5.17' })" in js
     node = shutil.which('node')
     if not node:
         import pytest
@@ -2142,3 +2142,29 @@ console.log(JSON.stringify([
                                       'https://yt3.ggpht.com/x=s88', '']
     # chips and Discover cards go through art() too
     assert "art(img, show.artwork); b.append(img);" in js and "img.referrerPolicy = 'no-referrer'; art(img, item.artwork);" in js
+
+
+def test_feed_opens_at_newest_regression():
+    """Issue 39: on the phone My feed opened scrolled to the top. The shell preloads Podcasts as an off-screen frame and
+    slides it in (no visibilitychange); a WebView reset of the list while out of sight was read as the owner scrolling
+    up (gap = whole list) and nothing treated "opened" as "go to newest". Now: opening (list comes into view, the page
+    comes back, the shell's 'visible' ask) pins My feed to the newest row; poll/focus/agent asks keep his place; scroll
+    events while out of sight are ignored."""
+    got = _pure_js('''
+console.log(JSON.stringify([
+  jumpOnOpen('shown', 10), jumpOnOpen('back', 10), jumpOnOpen('visible', 60000), jumpOnOpen('visible', 1000),
+  jumpOnOpen('poll', 60000), jumpOnOpen('focus', 60000), jumpOnOpen('agent', 60000), jumpOnOpen(undefined, 60000),
+]));''')
+    assert got == [True, True, True, False, False, False, False, False]
+    js = (ROOT / 'web/app.js').read_text()
+    scroll = js.split("$('main').addEventListener('scroll', () => {")[1].split('});')[0]
+    assert scroll.index('if (!inSight()) return;') < scroll.index('gap =')
+    opened = js.split('function opened(reason) {')[1].split('\n}\n')[0]
+    assert 'feedShown()' in opened and 'gap = 0' in opened and 'keepGap()' in opened
+    io = js.split('new IntersectionObserver(es => {\n  const now')[1].split('.observe(')[1]
+    assert io.startswith("$('main'))")
+    assert "opened('shown')" in js
+    vis = js.split("document.addEventListener('visibilitychange', e => {")[1].split('});')[0]
+    assert "refresh(e.isTrusted ? 'back' : 'poll')" in vis
+    assert 'W.view.onRefresh(r => refresh(r && r.reason))' in js
+    assert js.split('async function refresh(reason) {')[1].lstrip().startswith('opened(reason);')

@@ -38,6 +38,11 @@ the feed, episode page, Now playing, mini player and lock screen, falling back t
 episode's full notes under the controls; YouTube episodes and video enclosures get a Video button that plays the video
 in place of the cover from the current second and hands the second back to the audio.
 
+Opens at the newest (0.5.17, #39): on a phone, opening Podcasts (the shell sliding in the copy it preloaded
+off-screen, the shell's "came into view" ask, or coming back to the Wizard app) always shows My feed's newest row at the
+bottom edge. A scroll the browser makes on its own while the app is out of sight is never taken as the owner scrolling
+up; the shell's once-a-minute and to-front refreshes keep his place. Pages above the feed stay where they were.
+
 Pictures load small (0.5.16, #37): the box makes a resized copy of each show and episode picture once (Pillow) and
 serves it at the size it is drawn: `api/shows/<id>/art?size=160` (rows, chips, lists), `?size=240` (cards), and the
 plain `art` URL (Now playing, episode page, the phone's lock screen) capped at 720 px, never the feed's 3000 px
