@@ -146,6 +146,16 @@ function feedGroups(episodes, now, thumb) {
 // already at the bottom (gap 0) and is not touching or flinging it; scrolled up, a resize (mini player, dock, rows
 // collapsing) leaves his scroll position alone.
 function shouldRepin(gap, busy) { return gap === 0 && !busy; }
+// Issue 39: opening Podcasts lands My feed on its newest rows. 'shown' = the list came into the window (the shell
+// slides in the copy it preloaded off-screen), 'back' = the page became visible again (back to the Wizard app);
+// both always jump. 'visible' = the shell's own "your window came into view" ask, which can arrive a few seconds
+// late: it jumps unless the owner has already scrolled since (sinceScroll ms ago). 'focus', 'poll' and 'agent'
+// asks only read fresh data and keep his place.
+const OPEN_GRACE = 5000;
+function jumpOnOpen(reason, sinceScroll) {
+  if (reason === 'shown' || reason === 'back') return true;
+  return reason === 'visible' && sinceScroll > OPEN_GRACE;
+}
 // A touch on a feed row: 'swipe' (skip) only for a clearly horizontal leftward move, 'scroll' as soon as it looks
 // vertical (or rightward, the shell's Back), '' while undecided.
 function swipeIntent(mx, my) {
@@ -251,11 +261,16 @@ let touching = false, userScrollAt = 0;
 const busy = () => touching || performance.now() - userScrollAt < 220;
 $('main').addEventListener('touchstart', () => { touching = true; }, { passive: true });
 for (const t of ['touchend', 'touchcancel']) $('main').addEventListener(t, () => { touching = false; }, { passive: true });
+// Is the list in sight? The shell may hold this frame off-screen (preloaded) or the page may be in the background;
+// a phone WebView can then reset or clamp the list's scroll on its own, which must never read as the owner scrolling.
+let inView = true, ownScrollAt = -1e9;
+const inSight = () => !document.hidden && inView;
 $('main').addEventListener('scroll', () => {
   const m = $('main');
+  if (!inSight()) return;
   if (Math.abs(m.scrollTop - placed) < 1) return;
   placed = -1;
-  userScrollAt = performance.now();
+  userScrollAt = ownScrollAt = performance.now();
   if (!feedShown()) return;
   const g = gapNow();
   gap = g < 2 ? 0 : g;
@@ -279,6 +294,20 @@ const repin = () => { if (feedShown() && shouldRepin(gap, busy())) keepGap(); };
 const bottomKeeper = new ResizeObserver(() => { if (feedShown() && gap === 0) whenIdle(repin); });
 bottomKeeper.observe($('main'));
 bottomKeeper.observe($('feed-groups'));
+// Issue 39: opening the app (or coming back to it) shows My feed's newest rows at the bottom edge, whatever the
+// list's scroll became while it was out of sight. Pages above the feed (show, episode, player) stay where they were.
+function opened(reason) {
+  if (!feedShown() || !jumpOnOpen(reason, performance.now() - ownScrollAt)) return;
+  gap = 0; touching = false; userScrollAt = 0;
+  keepGap();
+}
+// The shell preloads apps as off-screen frames and slides one in on open: no visibilitychange fires then, but the
+// list starts intersecting the window.
+new IntersectionObserver(es => {
+  const now = es.at(-1).isIntersecting;
+  if (now && !inView) { inView = true; opened('shown'); }
+  inView = now;
+}).observe($('main'));
 // Switching between narrow and wide re-lays the lists in that width's order.
 new ResizeObserver(() => {
   const t = readThumb();
@@ -1721,18 +1750,29 @@ $('pl-video').onclick = () => { if (vid.on) stopVideo(true); else startVideo(); 
 if (!W) {
   say('Wizard system functions are unavailable. Open Podcasts through Wizard.', 'error');
 } else {
-  W.ready({ name: 'wizard-podcasts', version: '0.5.16' });
+  W.ready({ name: 'wizard-podcasts', version: '0.5.17' });
   // Domain Back: close the page on top (show, episode, player), then Discover -> My feed; at My feed the core decides.
   W.back.register({ canGoBack: () => state.stack.length > 0 || state.tab !== 'feed', back: () => popView() });
 }
-document.addEventListener('visibilitychange', async () => {
-  if (document.hidden) { beaconProgress(); return; }
+// Fresh data: the page coming back (a real visibilitychange) and the shell's asks (view.onRefresh: 'visible' when the
+// window comes into view, 'focus', 'poll', 'agent') read again; a real return and a window coming into view first
+// put My feed on its newest rows (issue 39). One return can bring both signals: read once.
+let refreshedAt = -1e9;
+async function refresh(reason) {
+  opened(reason);
+  if (performance.now() - refreshedAt < 1000) return;
+  refreshedAt = performance.now();
   if (audio.wake) audio.wake();  // the lock screen or headset may have played, paused or moved it meanwhile
   // Back in front: pick up position changes made on another device while paused here.
   if (state.current && audio.paused && !vid.on) { await syncFromServer(); paintPlayer(); }
   if (currentView() !== 'discover') reload();
   loadSwitches();
+}
+document.addEventListener('visibilitychange', e => {
+  if (document.hidden) { beaconProgress(); return; }
+  refresh(e.isTrusted ? 'back' : 'poll');
 });
+if (W && W.view && typeof W.view.onRefresh === 'function') W.view.onRefresh(r => refresh(r && r.reason));
 window.addEventListener('pagehide', beaconProgress);
 
 (async function start() {
