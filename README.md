@@ -81,4 +81,4 @@ wam check .                                                     # Wizard builder
 
 Layout: `app/server.py` (HTTP + MCP), `app/podcasts.py` (service layer, downloads, refresh), `app/feeds.py` (RSS/Atom/OPML parsing, sanitizer), `app/netfetch.py` (SSRF-guarded fetcher), `app/youtube.py` (channel resolve/search, audio through the music-source connector), `web/` (view: vanilla JS on the shared Wizard kit and `WizardApp` client), `runtipi/` (store recipe). The image is built for amd64 and arm64 by the shared Wizard app-image workflow and pinned by digest in `runtipi/docker-compose.yml`.
 
-License: GPL-3.0-only (adapts the Wizard App Manager hello-wizard template; see NOTICE.md).
+License: MIT (adapts the Wizard App Manager hello-wizard template; see NOTICE.md).

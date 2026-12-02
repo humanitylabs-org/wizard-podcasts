@@ -8,7 +8,7 @@ version: 0.5.17
 voice_names: [podcasts, podcast, podcast player]
 summary: Your private podcast player. Follow shows, new episodes download on their own, and your place is saved across devices.
 tags: [audio, learning]
-license: GPL-3.0-only
+license: MIT
 source: https://github.com/humanitylabs-org/wizard-podcasts
 icon: icon.png
 runtime:
