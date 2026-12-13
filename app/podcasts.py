@@ -505,6 +505,8 @@ def refresh_show(sid):
         return {'show_id': sid, 'ok': False, 'error': str(e), 'new_episodes': 0}
     if parsed is None:
         write(lambda c: c.execute("UPDATE shows SET last_checked=?, last_error='' WHERE id=?", (now(), sid)))
+        if not row['art_file'] and row['image_url']:  # an unchanged feed still gets its missing artwork (issue 43)
+            threading.Thread(target=_cache_art, args=(sid,), daemon=True).start()
         return {'show_id': sid, 'ok': True, 'new_episodes': 0, 'not_modified': True}
     new = write(lambda c: _apply_feed(c, sid, parsed, r, first))
     if not row['art_file'] or (parsed['image'] and row['image_url'] != parsed['image']):
@@ -534,20 +536,10 @@ def _cache_art(sid):
     row = q('SELECT image_url, feed_url FROM shows WHERE id=?', (sid,), one=True)
     if not row or not row['image_url']:
         return
-    try:
-        if youtube.is_feed(row['feed_url']):
-            r = netfetch.open_url(row['image_url'], timeout=20, allow=youtube.host_allowed)
-        else:
-            r = netfetch.open_url(row['image_url'], timeout=20)
-        try:
-            ctype = (r.header('Content-Type') or '').split(';')[0].strip().lower()
-            if r.status != 200 or ctype not in ('image/jpeg', 'image/png', 'image/webp', 'image/gif'):
-                return
-            body = r.read_capped(MAX_ART_BYTES, 'artwork')
-        finally:
-            r.close()
-    except FetchError:
+    got = _fetch_image(row['image_url'], youtube.is_feed(row['feed_url']))
+    if not got:
         return
+    body, ctype = got
     path = ART_DIR / f'{sid}.img'
     tmp = ART_DIR / f'.{sid}.tmp'
     tmp.write_bytes(body)
@@ -638,19 +630,42 @@ def _youtube_id(guid):
     return m.group(1) if m else ''
 
 
+IMAGE_TYPES = ('image/jpeg', 'image/png', 'image/webp', 'image/gif')
+UNTYPED = ('', 'application/octet-stream', 'binary/octet-stream')  # some hosts (Anchor's CloudFront) serve art like this
+
+
+def sniff_image(body):
+    """-> the image type its first bytes show (JPEG, PNG, GIF, WebP), else None."""
+    if body[:3] == b'\xff\xd8\xff':
+        return 'image/jpeg'
+    if body[:8] == b'\x89PNG\r\n\x1a\n':
+        return 'image/png'
+    if body[:6] in (b'GIF87a', b'GIF89a'):
+        return 'image/gif'
+    if body[:4] == b'RIFF' and body[8:12] == b'WEBP':
+        return 'image/webp'
+    return None
+
+
 def _fetch_image(url, youtube_only):
-    """-> (bytes, content type) or None. YouTube pictures only from YouTube's image hosts."""
+    """-> (bytes, content type) or None. YouTube pictures only from YouTube's image hosts. A picture served without an
+    image type (application/octet-stream) is kept when its bytes are a JPEG/PNG/WebP/GIF, under that type (issue 43)."""
     try:
         r = netfetch.open_url(url, timeout=20, allow=youtube.host_allowed) if youtube_only else netfetch.open_url(url, timeout=20)
         try:
             ctype = (r.header('Content-Type') or '').split(';')[0].strip().lower()
-            if r.status != 200 or ctype not in ('image/jpeg', 'image/png', 'image/webp', 'image/gif'):
+            if r.status != 200 or (ctype not in IMAGE_TYPES and ctype not in UNTYPED):
                 return None
-            return r.read_capped(MAX_ART_BYTES, 'artwork'), ctype
+            body = r.read_capped(MAX_ART_BYTES, 'artwork')
         finally:
             r.close()
     except FetchError:
         return None
+    if ctype not in IMAGE_TYPES:
+        ctype = sniff_image(body)
+        if not ctype:
+            return None
+    return body, ctype
 
 
 _ep_art_locks = {}

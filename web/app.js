@@ -1625,11 +1625,20 @@ $('pl-mark').onclick = async () => {
 // the show art when it has none; YouTube thumbnails stay 16:9 in Now playing and on the episode page), Now playing
 // shows the full notes under the controls, and episodes with a video get a Video button that swaps the cover for the
 // video at the current second and hands the second back to the audio when it is turned off, so the place still saves.
+// paintPlayer runs on every timeupdate (4x a second). Setting src again each time made a picture that fails to load
+// show, fail, hide and show again: the slot flickered (issue 43). So the img keeps the picture it already has, and a
+// picture that failed is skipped for a few minutes (the episode picture falls back to the show's, then to none).
+const artFailed = new Map();
+const ART_RETRY_MS = 5 * 60 * 1000;
+function artOk(url) { const t = artFailed.get(url); return !!url && !(t && Date.now() - t < ART_RETRY_MS); }
 function epArt(img, ep) {
-  const own = ep.episode_art && ep.episode_art !== ep.artwork;
+  const own = ep.episode_art && ep.episode_art !== ep.artwork && artOk(ep.episode_art);
+  const url = own ? ep.episode_art : artOk(ep.artwork) ? ep.artwork : '';
   img.classList.toggle('pc-wide', !!(own && ep.episode_art_wide));
-  img.onerror = own ? () => { img.onerror = null; img.classList.remove('pc-wide'); art(img, ep.artwork); } : null;
-  art(img, own ? ep.episode_art : ep.artwork);
+  if (img.dataset.epArt === url && img.hidden === !url) return;
+  img.dataset.epArt = url;
+  img.onerror = url ? () => { img.onerror = null; artFailed.set(url, Date.now()); epArt(img, ep); } : null;
+  art(img, url);
 }
 async function paintPlayerNotes() {
   const ep = state.current, box = $('pl-notes');
@@ -1750,7 +1759,7 @@ $('pl-video').onclick = () => { if (vid.on) stopVideo(true); else startVideo(); 
 if (!W) {
   say('Wizard system functions are unavailable. Open Podcasts through Wizard.', 'error');
 } else {
-  W.ready({ name: 'wizard-podcasts', version: '0.5.17' });
+  W.ready({ name: 'wizard-podcasts', version: '0.5.18' });
   // Domain Back: close the page on top (show, episode, player), then Discover -> My feed; at My feed the core decides.
   W.back.register({ canGoBack: () => state.stack.length > 0 || state.tab !== 'feed', back: () => popView() });
 }
