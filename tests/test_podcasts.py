@@ -2133,7 +2133,8 @@ def test_untyped_artwork_kept_when_bytes_are_an_image_regression(monkeypatch):
     cases = [('application/octet-stream', jpg, 'image/jpeg'), ('binary/octet-stream', png, 'image/png'),
              ('application/octet-stream; charset=binary', gif, 'image/gif'), (None, webp, 'image/webp'),
              ('image/jpeg', b'\xff\xd8declared', 'image/jpeg'),  # a declared image type is taken as it is
-             ('application/octet-stream', b'<html>not a picture</html>', None), ('text/html', jpg, None)]
+             ('application/octet-stream', b'<html>not a picture</html>', None), ('text/html', jpg, None),
+             ('image/png', png + b'0' * (6 * 1024 * 1024), 'image/png')]  # 3000 px PNG show art runs past 5 MB (Asa Park)
     for i, (ctype, body, want) in enumerate(cases):
         url = f'https://cdn.example.com/u43-{i}.img'
         served[url] = (ctype, body)

@@ -43,7 +43,7 @@ MB = 1024 * 1024
 # Long-running shows (e.g. 800+ episodes with full show notes) publish 30+ MB feeds.
 # Feeds are parsed as a stream (feeds.FeedParser), so this caps transfer, not memory.
 MAX_FEED_BYTES = int(os.environ.get('PODCASTS_MAX_FEED_MB', '64')) * MB
-MAX_ART_BYTES = 5 * MB
+MAX_ART_BYTES = 16 * MB  # 3000 px PNG show art runs past 5 MB (The Asa Park Podcast, 5.3 MB; issue 43); screens get thumbs
 MAX_OPML_BYTES = 2 * MB
 MAX_EPISODE_BYTES = int(os.environ.get('PODCASTS_MAX_EPISODE_MB', '1024')) * MB
 DISK_RESERVE_BYTES = int(os.environ.get('PODCASTS_DISK_RESERVE_MB', '512')) * MB
@@ -581,7 +581,7 @@ def _thumb(src, key, px):
         from PIL import Image
     except ImportError:
         return None
-    Image.MAX_IMAGE_PIXELS = 64_000_000  # bigger is a broken or hostile file: serve the (5 MB capped) original
+    Image.MAX_IMAGE_PIXELS = 64_000_000  # bigger is a broken or hostile file: serve the (16 MB capped) original
     with _thumb_gate:
         try:
             with Image.open(src) as im:
