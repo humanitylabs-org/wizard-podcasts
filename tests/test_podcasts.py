@@ -1704,7 +1704,7 @@ def test_friendly_phone_pass():
     assert '  .pc-ep .pc-meta-show { flex: 1 0 100%; }' in css
     assert '  .pc-ep .pc-meta-show + .pc-meta-sep { display: none; }' in css
     assert 'calc(100vh - 556px)' in css and '@media (pointer: coarse) { .pc-link { min-height: 44px; } }' in css
-    assert "W.ready({ name: 'wizard-podcasts', version: '0.5.17' })" in js
+    assert "W.ready({ name: 'wizard-podcasts', version: '0.5.18' })" in js
     node = shutil.which('node')
     if not node:
         import pytest
@@ -1941,7 +1941,7 @@ def test_episode_media_view_always_on():
     html = (ROOT / 'web/index.html').read_text()
     # issue 27 approved: no switch, no off path
     assert 'mediaOn' not in js and "switchOn('episode-media')" not in js and 'data-pc-media' not in js + css
-    assert "const own = ep.episode_art && ep.episode_art !== ep.artwork;" in js
+    assert "const own = ep.episode_art && ep.episode_art !== ep.artwork && artOk(ep.episode_art);" in js
     assert 'renderNotes(box, ep.notes_html);' in js and "if (!ep || ep.preview) { box.hidden = true;" in js
     assert "return ep && !ep.preview && ep.video && ['youtube', 'file'].includes(ep.video.kind)" in js
     assert "artwork: ep.episode_art ? [{ src: new URL(ep.episode_art, location.href).href }]" in js
@@ -2114,6 +2114,93 @@ def test_new_episodes_art_fetched_with_the_refresh(monkeypatch):
     P.wake_art.set()
     assert wait_for(lambda: (P.EP_ART_DIR / f'{eid}.img').is_file())
     P.unsubscribe(sid, undo=True)
+
+
+def test_untyped_artwork_kept_when_bytes_are_an_image_regression(monkeypatch):
+    """Issue 43: Anchor's CloudFront serves show art as application/octet-stream, so Jack Neel Podcast had no artwork
+    (api/shows/<id>/art 404). A picture with no image type is kept when its bytes are a JPEG/PNG/WebP/GIF, under the
+    sniffed type; anything else is still refused. A show missing its art retries it even when the feed is unchanged."""
+    jpg, png = b'\xff\xd8\xff\xe0' + b'j' * 40, b'\x89PNG\r\n\x1a\n' + b'p' * 40
+    gif, webp = b'GIF89a' + b'g' * 40, b'RIFF\x10\x00\x00\x00WEBPVP8 ' + b'w' * 40
+    served = {}
+
+    def opener(url, headers=None, timeout=20, method='GET', allow=None):
+        if url in served:
+            ctype, body = served[url]
+            return FakeResp(200, body, {'Content-Type': ctype} if ctype is not None else {}, url)
+        return fake_open(url, headers, timeout, method, allow)
+    monkeypatch.setattr(P.netfetch, 'open_url', opener)
+    cases = [('application/octet-stream', jpg, 'image/jpeg'), ('binary/octet-stream', png, 'image/png'),
+             ('application/octet-stream; charset=binary', gif, 'image/gif'), (None, webp, 'image/webp'),
+             ('image/jpeg', b'\xff\xd8declared', 'image/jpeg'),  # a declared image type is taken as it is
+             ('application/octet-stream', b'<html>not a picture</html>', None), ('text/html', jpg, None),
+             ('image/png', png + b'0' * (6 * 1024 * 1024), 'image/png')]  # 3000 px PNG show art runs past 5 MB (Asa Park)
+    for i, (ctype, body, want) in enumerate(cases):
+        url = f'https://cdn.example.com/u43-{i}.img'
+        served[url] = (ctype, body)
+        got = P._fetch_image(url, False)
+        assert (got[1] if got else None) == want, (ctype, got)
+        if want:
+            assert got[0] == body
+    # end to end: following the show caches the untyped art and serves it with the sniffed type
+    feed = 'https://feeds.example.com/untyped43.xml'
+    art_url = 'https://cdn.example.com/untyped43.jpg'
+    served[art_url] = ('application/octet-stream', jpg)
+    FEEDS[feed] = RSS.replace(b'https://example.com/art.jpg', art_url.encode())
+    sid = json.loads(req('POST', '/api/subscribe', {'url': feed, 'auto_download': False})[1])['show']['id']
+    assert wait_for(lambda: P.q('SELECT art_file FROM shows WHERE id=?', (sid,), one=True)['art_file'])
+    r, d = req('GET', f'/api/shows/{sid}/art')
+    assert r.status == 200 and d == jpg and r.getheader('Content-Type') == 'image/jpeg'
+    # a box that already follows the show (art_file '') gets it on the next refresh, even when the feed is unchanged
+    P.write(lambda c: c.execute("UPDATE shows SET art_file='' WHERE id=?", (sid,)))
+    monkeypatch.setattr(P, '_fetch_feed', lambda url, etag='', last_modified='': (None, None))
+    assert P.refresh_show(sid).get('not_modified')
+    assert wait_for(lambda: P.q('SELECT art_file FROM shows WHERE id=?', (sid,), one=True)['art_file'])
+    P.unsubscribe(sid, undo=True)
+
+
+def test_player_art_not_repainted_every_tick_regression():
+    """Issue 43: paintPlayer runs on every timeupdate (4x a second) and set the picture again each time; a picture that
+    fails showed, failed, hid and showed again (flicker). Now a repaint with nothing changed leaves the img alone, a
+    failed episode picture falls back to the show art, a failed show art stays hidden, and a new episode paints again."""
+    js = (ROOT / 'web' / 'app.js').read_text()
+    helpers = 'function artSize(img)' + js.split('function artSize(img)')[1].split('function showName(')[0]
+    ep_art = 'const artFailed' + js.split('const artFailed')[1].split('async function paintPlayerNotes()')[0]
+    probe = ROOT / 'tests' / '.art43.cjs'
+    probe.write_text(helpers + ep_art + 'module.exports = { epArt };')
+    try:
+        out = subprocess.run(['node', '-e', f"""
+const {{ epArt }} = require({json.dumps(str(probe))});
+const writes = [];
+const img = {{ dataset: {{}}, hidden: true, onerror: null,
+  classList: {{ contains: x => x === 'pc-art-xl', toggle() {{}}, remove() {{}} }},
+  set src(v) {{ this._src = v; writes.push(v); }}, get src() {{ return this._src; }},
+  removeAttribute() {{ this._src = ''; writes.push('-'); }} }};
+const tick = (ep, n) => {{ for (let i = 0; i < n; i++) epArt(img, ep); }};
+const res = {{}};
+const ep = {{ id: 1, episode_art: 'api/episodes/1/art', artwork: 'api/shows/7/art' }};
+tick(ep, 20); res.steady = [writes.length, img.hidden];
+img.onerror(); res.ownFailed = [img.src, img.hidden];
+writes.length = 0; tick(ep, 20); res.afterOwn = writes.length;
+img.onerror(); res.showFailed = [img.hidden];
+writes.length = 0; tick(ep, 20); res.afterShow = [writes.length, img.hidden];
+const ep2 = {{ id: 2, episode_art: 'api/episodes/2/art', artwork: 'api/shows/8/art' }};
+tick(ep2, 5); res.next = [img.src, img.hidden];
+img.hidden = true; tick(ep2, 1); res.reshown = img.hidden;
+console.log(JSON.stringify(res));
+"""], capture_output=True, text=True, timeout=30)
+    finally:
+        probe.unlink(missing_ok=True)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == {
+        'steady': [1, False],  # 20 paints, one src write, shown
+        'ownFailed': ['api/shows/7/art', False],  # the episode picture failed: the show art instead
+        'afterOwn': 0,
+        'showFailed': [True],  # the show art failed too: hidden ...
+        'afterShow': [0, True],  # ... and it stays hidden, nothing rewritten per tick
+        'next': ['api/episodes/2/art', False],  # another episode paints its own picture
+        'reshown': False,  # hidden by the video, shown again on the next paint
+    }
 
 
 def test_page_asks_for_art_at_its_drawn_size():

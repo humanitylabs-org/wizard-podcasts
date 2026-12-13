@@ -38,6 +38,11 @@ the feed, episode page, Now playing, mini player and lock screen, falling back t
 episode's full notes under the controls; YouTube episodes and video enclosures get a Video button that plays the video
 in place of the cover from the current second and hands the second back to the audio.
 
+Artwork that fails (0.5.18, #43): Now playing and the mini player keep the picture they already show instead of setting
+it again on every playback tick, so a picture that fails to load no longer flashes on and off; a failed episode picture
+falls back to the show art, then to none. Artwork a host serves as `application/octet-stream` is kept when its bytes are a
+JPEG, PNG, WebP or GIF (Jack Neel Podcast), show art up to 16 MB is kept (The Asa Park Podcast, 5.3 MB), and a show missing its art retries it on refresh even when the feed is unchanged.
+
 Opens at the newest (0.5.17, #39): on a phone, opening Podcasts (the shell sliding in the copy it preloaded
 off-screen, the shell's "came into view" ask, or coming back to the Wizard app) always shows My feed's newest row at the
 bottom edge. A scroll the browser makes on its own while the app is out of sight is never taken as the owner scrolling
@@ -59,7 +64,7 @@ feed"; 44 px show links on touch screens.
 
 - Podcast audio is only the public feed enclosure. YouTube audio comes only from the YouTube Music connector; Podcasts never contacts googlevideo itself. YouTube lookups (channel page, uploads feed, channel search, avatars) go only to youtube.com, ytimg.com, ggpht.com and yt3.googleusercontent.com, checked on every redirect hop on top of the public-address guard.
 - Every outbound request (feeds, search, artwork, audio) accepts only `http`/`https`, resolves the host once, refuses loopback, private, link-local, CGNAT/Tailscale, multicast and reserved addresses, connects to that checked address, and re-checks every redirect.
-- Feeds ≤ 64 MB (`PODCASTS_MAX_FEED_MB`; parsed as a stream, so memory stays small), redirect chains ≤ 15 hops (each hop re-checked), artwork ≤ 5 MB, OPML ≤ 2 MB, episodes ≤ 1 GB (`PODCASTS_MAX_EPISODE_MB`), and a total storage cap. XML with DTDs/entities is refused.
+- Feeds ≤ 64 MB (`PODCASTS_MAX_FEED_MB`; parsed as a stream, so memory stays small), redirect chains ≤ 15 hops (each hop re-checked), artwork ≤ 16 MB, OPML ≤ 2 MB, episodes ≤ 1 GB (`PODCASTS_MAX_EPISODE_MB`), and a total storage cap. XML with DTDs/entities is refused.
 - Show notes are sanitized on the server (allow-list of text tags and http(s)/mailto links; no scripts, styles, frames, images or attributes) and rebuilt node by node in the browser. The page's CSP allows only its own scripts and styles.
 - MCP tools are box-only (refused when tailnet/forwarded headers are present); the gateway owns authentication.
 

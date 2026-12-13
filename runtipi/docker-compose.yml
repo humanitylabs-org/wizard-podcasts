@@ -1,6 +1,6 @@
 services:
   wizard-podcasts:
-    image: ghcr.io/humanitylabs-org/wizard-podcasts:sha-ab013c7be94f73566a8db9eb7bdf2c5002e87d00@sha256:fa0d501ac3db585ca563124381b62baa2221e6ebd2d84aa860d73f421d6ea60c
+    image: ghcr.io/humanitylabs-org/wizard-podcasts:sha-f3e418482516b297c9f25d30253471bc5d776500@sha256:ee8327e42e95784ab2ae63aa351f6f851fa3a2f3a128515476e664d0c460f137
     restart: unless-stopped
     user: 1000:1000
     cap_drop: [ALL]
