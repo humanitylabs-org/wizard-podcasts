@@ -1490,14 +1490,23 @@ audio.addEventListener('loadedmetadata', () => {
   audio.playbackRate = state.settings.speed;
   paintPlayer();
 });
+// Issue 45: a Wizard update (a reload of the shell) cuts audio that plays in this page, so that waits; the phone's own
+// player keeps playing through a reload (wizard-ux docs/apps-out-of-core.md) and Podcasts picks it up again, so it
+// holds nothing: no "Podcasts has unsaved work" card over the player.
+function holdUpdates() {
+  const want = !!W && !audio.paused && !audio.native;
+  if (want && !state.playHold) state.playHold = W.update.hold('Playing a podcast');
+  else if (!want && state.playHold) { state.playHold.release(); state.playHold = null; }
+}
 audio.addEventListener('timeupdate', () => {
   paintPlayer();
+  if (state.playHold && audio.native) holdUpdates();  // playback moved to the phone's player
   if (Date.now() - state.lastSaved > 10000) saveProgress(false);
 });
 audio.addEventListener('play', () => {
   state.touched = true;
   audio.playbackRate = state.settings.speed;
-  if (W && !state.playHold) state.playHold = W.update.hold('Playing a podcast');
+  holdUpdates();
   if (W && !state.ducked && !audio.native) { state.ducked = true; W.audio.duck(true); }  // the phone's player is ours: never duck it
   paintPlayer(); paintEpisodePlay();
 });
@@ -1505,7 +1514,7 @@ audio.addEventListener('pause', async () => {
   paintPlayer(); paintEpisodePlay();
   if (W && state.ducked) { state.ducked = false; W.audio.duck(false); }
   await saveProgress(true);
-  if (state.playHold && audio.paused) { state.playHold.release(); state.playHold = null; }
+  if (audio.paused) holdUpdates();
 });
 // Seeks the owner makes (slider, skip, lock screen) save explicitly; restoring a saved place must not write it back.
 audio.addEventListener('seeked', () => paintPlayer());
@@ -1759,7 +1768,7 @@ $('pl-video').onclick = () => { if (vid.on) stopVideo(true); else startVideo(); 
 if (!W) {
   say('Wizard system functions are unavailable. Open Podcasts through Wizard.', 'error');
 } else {
-  W.ready({ name: 'wizard-podcasts', version: '0.5.18' });
+  W.ready({ name: 'wizard-podcasts', version: '0.5.19' });
   // Domain Back: close the page on top (show, episode, player), then Discover -> My feed; at My feed the core decides.
   W.back.register({ canGoBack: () => state.stack.length > 0 || state.tab !== 'feed', back: () => popView() });
 }

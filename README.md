@@ -38,6 +38,10 @@ the feed, episode page, Now playing, mini player and lock screen, falling back t
 episode's full notes under the controls; YouTube episodes and video enclosures get a Video button that plays the video
 in place of the cover from the current second and hands the second back to the audio.
 
+Wizard updates while playing (0.5.19, #45): an episode on the phone's own player keeps playing through a Wizard
+update, so Podcasts no longer holds the update for it (no "Podcasts has unsaved work: Playing a podcast" card over the
+player). Audio that plays in the page itself (a browser, the desktop, a preview) still holds the update until it pauses.
+
 Artwork that fails (0.5.18, #43): Now playing and the mini player keep the picture they already show instead of setting
 it again on every playback tick, so a picture that fails to load no longer flashes on and off; a failed episode picture
 falls back to the show art, then to none. Artwork a host serves as `application/octet-stream` is kept when its bytes are a
