@@ -1704,7 +1704,7 @@ def test_friendly_phone_pass():
     assert '  .pc-ep .pc-meta-show { flex: 1 0 100%; }' in css
     assert '  .pc-ep .pc-meta-show + .pc-meta-sep { display: none; }' in css
     assert 'calc(100vh - 556px)' in css and '@media (pointer: coarse) { .pc-link { min-height: 44px; } }' in css
-    assert "W.ready({ name: 'wizard-podcasts', version: '0.5.18' })" in js
+    assert "W.ready({ name: 'wizard-podcasts', version: '0.5.19' })" in js
     node = shutil.which('node')
     if not node:
         import pytest
@@ -2255,3 +2255,36 @@ console.log(JSON.stringify([
     assert "refresh(e.isTrusted ? 'back' : 'poll')" in vis
     assert 'W.view.onRefresh(r => refresh(r && r.reason))' in js
     assert js.split('async function refresh(reason) {')[1].lstrip().startswith('opened(reason);')
+
+
+# ------------------------------------------------------------------ issue 45: no update hold while the phone's player plays
+
+def test_update_hold_only_for_page_audio_regression():
+    """Issue 45: Podcasts held every Wizard update while anything played, so the shell's update card grew "Podcasts has
+    unsaved work: Playing a podcast" over the player. The phone's own player keeps playing through a reload, so only
+    page audio holds; a hold taken for page audio is released once playback moves to the phone's player."""
+    import shutil
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('node not installed')
+    js = (ROOT / 'web/app.js').read_text()
+    fn = 'function holdUpdates() {' + js.split('function holdUpdates() {')[1].split('\n}\n')[0] + '\n}\n'
+    script = fn + r'''
+const log = [], state = { playHold: null }, audio = { paused: true, native: false };
+const W = { update: { hold(r) { log.push('hold:' + r); return { release() { log.push('release'); } }; } } };
+const step = (paused, native) => { audio.paused = paused; audio.native = native; holdUpdates(); return state.playHold ? 1 : 0; };
+const got = [step(false, true), step(true, true), step(false, false), step(false, false), step(false, true), step(false, false), step(true, false)];
+console.log(JSON.stringify({ got, log }));'''
+    out = subprocess.run([node, '-e', script], capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    r = json.loads(out.stdout)
+    # phone player playing / paused: no hold; page audio: one hold, kept while it plays, released on the move or pause
+    assert r['got'] == [0, 0, 1, 1, 0, 1, 0]
+    assert r['log'] == ['hold:Playing a podcast', 'release', 'hold:Playing a podcast', 'release']
+    play = js.split("audio.addEventListener('play', () => {")[1].split('});')[0]
+    assert 'holdUpdates();' in play and 'W.update.hold' not in play
+    pause = js.split("audio.addEventListener('pause', async () => {")[1].split('});')[0]
+    assert pause.index('await saveProgress(true);') < pause.index('if (audio.paused) holdUpdates();')
+    tu = js.split("audio.addEventListener('timeupdate', () => {")[1].split('});')[0]
+    assert 'if (state.playHold && audio.native) holdUpdates();' in tu
+    assert js.count('W.update.hold(') == 1
