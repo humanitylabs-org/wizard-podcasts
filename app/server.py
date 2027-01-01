@@ -214,20 +214,23 @@ def item_link(place):
 
 
 def add_links(name, value):
-    """An answer with an `item_link` on each followed show and each episode it names (`link` is the publisher's web page). Directory and Discover results are not
-    the owner's yet, so they have no page to open."""
-    def show(s):
-        return {**s, 'item_link': item_link(f"#show={s['id']}")}
-
-    def episode(e):
-        return {**e, 'item_link': item_link(f"#episode={e['id']}")}
-    if name == 'podcasts_list':
-        return {**value, **{k: [episode(e) for e in value[k]] for k in ('episodes', 'continue', 'new') if k in value},
-                **({'shows': [show(s) for s in value['shows']]} if 'shows' in value else {}),
-                **({'show': show(value['show'])} if 'show' in value else {})}
-    if name in ('podcasts_episode', 'podcasts_mark'):
-        return episode(value)
-    return value
+    """An answer with an `item_link` on each followed show and each episode it names (`link` is the publisher's web page).
+    Directory and Discover results he does not follow have no page to open."""
+    def one(kind, x, key='id'):
+        return {**x, 'item_link': item_link(f'#{kind}={x[key]}')} if x and x.get(key) else x
+    out = dict(value)
+    for key in ('episodes', 'continue', 'new'):
+        if isinstance(out.get(key), list):
+            out[key] = [one('episode', e) for e in out[key]]
+    if name == 'podcasts_list' and out.get('shows'):
+        out['shows'] = [one('show', s) for s in out['shows']]
+    if name in ('podcasts_list', 'podcasts_subscribe') and out.get('show'):
+        out['show'] = one('show', out['show'])
+    if isinstance(out.get('now_playing'), dict):
+        out['now_playing'] = one('episode', out['now_playing'], 'id' if 'id' in out['now_playing'] else 'episode_id')
+    for key in ('results', 'youtube') if name == 'podcasts_search' else ():
+        out[key] = [one('show', r, 'show_id') for r in out.get(key) or []]
+    return one('episode', out) if name in ('podcasts_episode', 'podcasts_mark') else out
 
 
 def rpc(msg):
