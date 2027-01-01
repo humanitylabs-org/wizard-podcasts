@@ -433,6 +433,12 @@ def test_subscribe_download_range_progress_mark_mcp():
     assert len(mcp('podcasts_list', {'show_id': sid})['structuredContent']['episodes']) == 2
     e = mcp('podcasts_episode', {'episode_id': eid})['structuredContent']
     assert e['file'] == detail['file'] and 'good' in e['notes_text']
+    # wizard-os#2017: every followed show and episode links to its own page in Podcasts
+    link = f'/wizard-os-home/?open=wizard-podcasts&page=%23episode%3D{eid}'
+    assert e['item_link'] == link and mcp('podcasts_list', {'view': 'inbox'})['structuredContent']['continue'][0]['item_link'] == link
+    shown = mcp('podcasts_list', {'show_id': sid})['structuredContent']
+    assert shown['show']['item_link'] == mcp('podcasts_list', {})['structuredContent']['shows'][0]['item_link'] == f'/wizard-os-home/?open=wizard-podcasts&page=%23show%3D{sid}'
+    assert link in [x['item_link'] for x in shown['episodes']]
     m = mcp('podcasts_mark', {'episode_id': eid, 'played': True})['structuredContent']
     assert m['played'] is True and m['in_inbox'] is False and m['position'] == 0
     assert json.loads(req('GET', '/api/inbox')[1])['new'] == []
