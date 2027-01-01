@@ -11,7 +11,7 @@ import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import netfetch  # noqa: E402
@@ -139,7 +139,7 @@ TOOLS = [
     {'name': 'podcasts_subscribe', 'description': 'Follow a podcast by its public RSS/Atom feed URL, or a YouTube channel by its URL (youtube.com/@handle, /channel/UC...) or bare @handle; YouTube episodes are long-form uploads (no Shorts), downloaded as audio only through the YouTube Music app. Idempotent. The newest episode goes to Up next and downloads automatically when auto-download is on; new episodes keep arriving in the background.',
      'inputSchema': {'type': 'object', 'properties': {'feed_url': {'type': 'string', 'description': 'http(s) feed address, YouTube channel URL, or @handle.'},
                                                       'auto_download': {'type': 'boolean'}}, 'required': ['feed_url']}},
-    {'name': 'podcasts_list', 'description': "List shows (no show_id), or one show's episodes newest first (show_id). view='inbox' returns Up next: 'continue' (started, unfinished) then 'new' episodes; filter it with show_id (one show), kind ('podcast' or 'youtube'), state ('started' or 'unplayed') and/or since (unix seconds; only episodes published at or after it); sort 'newest' (default) or 'oldest' orders 'new' by publish date. Every episode has 'published' (unix seconds). Its 'filters' lists the shows in Up next (newest episode first, with unplayed counts) and kind counts, always unfiltered. Episode rows include id, played, position (seconds), duration and download state. q searches episodes: words matched case-insensitively in episode titles, show names and show notes; with view='feed' (the default when q is given) it searches every episode of the followed shows, narrowed by show_id, state ('unplayed' default, 'started', 'played', 'skipped' or 'all' for every episode) and sort, paged with limit/offset ({episodes, total}); with view='inbox' it narrows Up next.",
+    {'name': 'podcasts_list', 'description': "Each show and episode has an `item_link` that opens it in Podcasts (`link` is the publisher\'s web page): when you mention one to the owner, give it as a Markdown link, copied exactly. List shows (no show_id), or one show's episodes newest first (show_id). view='inbox' returns Up next: 'continue' (started, unfinished) then 'new' episodes; filter it with show_id (one show), kind ('podcast' or 'youtube'), state ('started' or 'unplayed') and/or since (unix seconds; only episodes published at or after it); sort 'newest' (default) or 'oldest' orders 'new' by publish date. Every episode has 'published' (unix seconds). Its 'filters' lists the shows in Up next (newest episode first, with unplayed counts) and kind counts, always unfiltered. Episode rows include id, played, position (seconds), duration and download state. q searches episodes: words matched case-insensitively in episode titles, show names and show notes; with view='feed' (the default when q is given) it searches every episode of the followed shows, narrowed by show_id, state ('unplayed' default, 'started', 'played', 'skipped' or 'all' for every episode) and sort, paged with limit/offset ({episodes, total}); with view='inbox' it narrows Up next.",
      'inputSchema': {'type': 'object', 'properties': {'view': {'type': 'string', 'enum': ['shows', 'inbox', 'episodes', 'feed']},
                                                       'q': {'type': 'string', 'maxLength': 200, 'description': 'search words (episode title, show name, notes); view=feed or inbox'},
                                                       'show_id': {'type': 'integer'}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 500},
@@ -206,6 +206,33 @@ def call_tool(name, a):
     return None
 
 
+# ---------- a link to one item (wizard-os#2017, wizard-os spec/ITEM_LINKS.md) ----------
+
+def item_link(place):
+    """A relative link that opens this app inside Wizard at one item, e.g. `#episode=<id>` (web/app.js openLinked)."""
+    return f'/wizard-os-home/?open={APP_ID}&page=' + quote(place, safe='')
+
+
+def add_links(name, value):
+    """An answer with an `item_link` on each followed show and each episode it names (`link` is the publisher's web page).
+    Directory and Discover results he does not follow have no page to open."""
+    def one(kind, x, key='id'):
+        return {**x, 'item_link': item_link(f'#{kind}={x[key]}')} if x and x.get(key) else x
+    out = dict(value)
+    for key in ('episodes', 'continue', 'new'):
+        if isinstance(out.get(key), list):
+            out[key] = [one('episode', e) for e in out[key]]
+    if name == 'podcasts_list' and out.get('shows'):
+        out['shows'] = [one('show', s) for s in out['shows']]
+    if name in ('podcasts_list', 'podcasts_subscribe') and out.get('show'):
+        out['show'] = one('show', out['show'])
+    if isinstance(out.get('now_playing'), dict):
+        out['now_playing'] = one('episode', out['now_playing'], 'id' if 'id' in out['now_playing'] else 'episode_id')
+    for key in ('results', 'youtube') if name == 'podcasts_search' else ():
+        out[key] = [one('show', r, 'show_id') for r in out.get(key) or []]
+    return one('episode', out) if name in ('podcasts_episode', 'podcasts_mark') else out
+
+
 def rpc(msg):
     if not isinstance(msg, dict):
         return {'jsonrpc': '2.0', 'id': None, 'error': {'code': -32600, 'message': 'Expected a JSON-RPC object.'}}
@@ -222,6 +249,7 @@ def rpc(msg):
             value = call_tool(p.get('name'), p.get('arguments') or {})
             if value is None:
                 return {'jsonrpc': '2.0', 'id': i, 'error': {'code': -32602, 'message': 'Unknown tool.'}}
+            value = add_links(p['name'], value)
             r = {'content': [{'type': 'text', 'text': json.dumps(value)}], 'structuredContent': value, 'isError': False}
         elif m == 'ping':
             r = {}

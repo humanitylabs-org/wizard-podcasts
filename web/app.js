@@ -1793,6 +1793,17 @@ document.addEventListener('visibilitychange', e => {
 if (W && W.view && typeof W.view.onRefresh === 'function') W.view.onRefresh(r => refresh(r && r.reason));
 window.addEventListener('pagehide', beaconProgress);
 
+// A link to one episode or show (wizard-os#2017): #episode=<id> or #show=<id>, from the agent's tools. A fragment, so a
+// link tapped while something plays never reloads the page; dropped once read, so a reload never opens it again.
+function openLinked() {
+  const m = /^#(episode|show)=(\d{1,12})$/.exec(location.hash);
+  if (!m) return false;
+  try { history.replaceState(history.state, '', location.pathname + location.search); } catch (_) {}
+  openView(m[1], +m[2]);
+  return true;
+}
+window.addEventListener('hashchange', openLinked);
+
 (async function start() {
   try { state.settings = await api('api/settings'); } catch (_) {}
   await loadSwitches();
@@ -1801,6 +1812,7 @@ window.addEventListener('pagehide', beaconProgress);
   const qs = new URLSearchParams(location.search);
   paint();
   try { await loadFeed(); } catch (e) { say(e.message, 'error'); }
+  if (openLinked()) return;
   if (qs.get('episode')) openView('episode', +qs.get('episode'));
   else if (qs.get('show')) openView('show', +qs.get('show'));
   else if (['discover', 'add'].includes(qs.get('tab'))) setTab('discover');

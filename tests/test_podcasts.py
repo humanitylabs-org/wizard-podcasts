@@ -433,6 +433,16 @@ def test_subscribe_download_range_progress_mark_mcp():
     assert len(mcp('podcasts_list', {'show_id': sid})['structuredContent']['episodes']) == 2
     e = mcp('podcasts_episode', {'episode_id': eid})['structuredContent']
     assert e['file'] == detail['file'] and 'good' in e['notes_text']
+    # wizard-os#2017: every followed show and episode links to its own page in Podcasts
+    link = f'/wizard-os-home/?open=wizard-podcasts&page=%23episode%3D{eid}'
+    assert e['item_link'] == link and mcp('podcasts_list', {'view': 'inbox'})['structuredContent']['continue'][0]['item_link'] == link
+    shown = mcp('podcasts_list', {'show_id': sid})['structuredContent']
+    assert shown['show']['item_link'] == mcp('podcasts_list', {})['structuredContent']['shows'][0]['item_link'] == f'/wizard-os-home/?open=wizard-podcasts&page=%23show%3D{sid}'
+    assert link in [x['item_link'] for x in shown['episodes']]
+    again = mcp('podcasts_subscribe', {'feed_url': 'https://feeds.example.com/test.xml'})['structuredContent']
+    assert again['show']['item_link'] == shown['show']['item_link']
+    feed = mcp('podcasts_list', {'view': 'feed'})['structuredContent']
+    assert all(x['item_link'].endswith(f"%23episode%3D{x['id']}") for x in feed['episodes']) and feed['now_playing']['item_link'] == link
     m = mcp('podcasts_mark', {'episode_id': eid, 'played': True})['structuredContent']
     assert m['played'] is True and m['in_inbox'] is False and m['position'] == 0
     assert json.loads(req('GET', '/api/inbox')[1])['new'] == []
@@ -1991,7 +2001,7 @@ def test_phone_player_unit():
     node = shutil.which('node')
     if not node:
         pytest.skip('node not installed')
-    r = subprocess.run([node, '--test', str(ROOT / 'tests/phone_player.test.cjs')], capture_output=True, text=True, timeout=120)
+    r = subprocess.run([node, '--test', str(ROOT / 'tests/phone_player.test.cjs'), str(ROOT / 'tests/item_links.test.cjs')], capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stdout[-4000:] + r.stderr[-2000:]
 
 
