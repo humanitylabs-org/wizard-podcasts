@@ -15,18 +15,17 @@ A private podcast player for [Wizard OS](https://www.aiwizards.com/wizard-apps).
 - **Play** in the app: speed 0.8–3×, back 15 s / forward 30 s, seeking (HTTP Range), lock-screen controls where the browser supports them. Episodes that are not downloaded yet stream from the publisher through the app.
 - **Your place is saved on the Wizard**, so the phone and desktop resume from the same spot. Mark played/unplayed and skips are saved there too, with Undo.
 - **Agent tools (MCP)**: `podcasts_status`, `podcasts_search`, `podcasts_subscribe`, `podcasts_list`, `podcasts_episode`, `podcasts_mark`. See `skill/SKILL.md` and `API.md`.
+- **Sleep timer**: a moon on the player bar and beside the main controls. Tap it, tap 15, 30, 45 or 60 minutes or End of
+  episode; the moon then shows the minutes left, and the same row also has +5 min and Off. The sound fades over the last
+  10 seconds, the episode pauses and its place is saved. Real minutes at any speed; a pause keeps the timer, closing the
+  player cancels it. On the phone the phone's own player keeps the timer, also with the screen off (Wizard Android
+  0.10.146, iPhone 0.1.2, wizard-ux#3453); an older phone app gets a line saying it needs an update.
 
 ## Try changes (feature switches)
 
 New behaviour lands switched off. The owner turns it on in the gear (Discover) under **Try changes**, or from the
 WizardOS Tracker's Try it (`GET/POST /api/switches`, `wizard.app-switches/1`). The state is kept on the Wizard, so every
 device sees the same.
-
-`sleep-timer` (Sleep timer, #50, off): a moon on the player bar and beside the main controls. Tap it, tap 15, 30, 45 or
-60 minutes or End of episode; the moon then shows the minutes left, and the same row also has +5 min and Off. The sound
-fades over the last 10 seconds, the episode pauses and its place is saved. Real minutes at any speed; a pause keeps the
-timer, closing the player cancels it. On the phone the phone's own player keeps the timer, also with the screen off
-(Wizard Android 0.10.146, iPhone 0.1.2, wizard-ux#3453); an older phone app gets a line saying it needs an update.
 
 `phone-player` (Play through the phone's media player, #30) was approved in 0.5.14 and is always on: on the Wizard
 Android app (0.10.57 or newer, shell switch `wizard/lock-screen-player`), episodes play through the phone's own media

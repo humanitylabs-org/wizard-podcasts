@@ -1258,7 +1258,6 @@ function resultRow(item) {
 // device see one state. All off by default; re-read when the page comes back to the front.
 const SW_HEAD = { 'X-Wizard-Switch': '1' };
 let switches = [];
-function switchOn(id) { return switches.some(s => s.id === id && s.on); }
 async function loadSwitches() {
   const was = JSON.stringify(switches);
   try {
@@ -1288,8 +1287,6 @@ function phoneStartAt() {
 }
 function applySwitches() {
   plNotesFor = null;
-  if (!switchOn(SLEEP) && sleep.on) setSleep(null);
-  closeSleepRow(); paintSleep();
   const v = currentView();
   if (v === 'feed' && state.shows.length) renderFeed();
   if (v === 'show' && state.show) load('show', state.show.id);
@@ -1490,7 +1487,6 @@ function paintPlayer() {
   setText($('mini-show'), showName(ep.show_id, ep.show_title));
   const left = dur ? minutes(dur - pos) + ' left' : '';
   setText($('mini-left'), left ? ' · ' + left : '');
-  setText($('mini-time'), left);
   epArt($('mini-art'), ep);
   $('mini-progress').style.width = dur ? Math.min(100, 100 * pos / dur) + '%' : '0';
   // The play/pause icon is swapped only when the state changes: replacing it on every timeupdate (4x a second) pulled
@@ -1879,11 +1875,11 @@ window.addEventListener('message', e => {
 });
 $('pl-video').onclick = () => { if (vid.on) stopVideo(true); else startVideo(); };
 
-// ------------------------------------------------------------------ sleep timer (issue 50, switch sleep-timer)
+// ------------------------------------------------------------------ sleep timer (issue 50)
 // A moon on the player bar and beside the main controls: tap it, tap a time. On the phone the phone's own player keeps
 // the timer (it fades, pauses and saves with the screen off) and this page only shows what that player reports. In a
 // browser, and for video, this page keeps it. Real minutes, whatever the speed; a pause keeps it, closing cancels it.
-const SLEEP = 'sleep-timer', SLEEP_MINUTES = [15, 30, 45, 60];
+const SLEEP_MINUTES = [15, 30, 45, 60];
 const SLEEP_LAST = 'wizard-podcasts.sleep-last', SLEEP_NOW = 'wizard-podcasts.sleep';
 const sleep = { on: false, end: false, at: 0, timer: null, faded: null };  // at: when it stops (ms), unless `end`
 const sleepRow = el('div', 'pc-sleeprow');
@@ -1897,7 +1893,7 @@ function sleepLeft() {
   return dur ? Math.max(0, dur - pos) * 1000 / (state.settings.speed || 1) : null;
 }
 function sleepCommand() {
-  if (!sleep.on || !switchOn(SLEEP)) return null;
+  if (!sleep.on) return null;
   return sleep.end ? { atEnd: true } : { afterMs: Math.max(1000, sleepLeft()) };
 }
 function keepSleep() {  // survives a reload of this window
@@ -1909,7 +1905,7 @@ function keepSleep() {  // survives a reload of this window
 function restoreSleep() {
   let was = null;
   try { was = JSON.parse(sessionStorage.getItem(SLEEP_NOW) || 'null'); } catch (_) {}
-  if (!switchOn(SLEEP) || sleep.on) return;
+  if (sleep.on) return;
   if (was && state.current && (was.end || was.at > Date.now())) { Object.assign(sleep, { on: true, end: !!was.end, at: +was.at || 0 }); sleepTick(); }
   else keepSleep();
 }
@@ -1931,7 +1927,7 @@ function clearSleep() {
 }
 // What the phone's player says wins: after a reload, or when it ended or was set from another window.
 function readPhoneSleep() {
-  const s = vid.on || !switchOn(SLEEP) ? undefined : audio.sleep;
+  const s = vid.on ? undefined : audio.sleep;
   if (s === undefined || (!s && !sleep.on)) return;
   const was = sleep.on;
   Object.assign(sleep, { on: !!s, end: !!s && s.end, at: s && !s.end ? Date.now() + s.left : 0 });
@@ -1970,12 +1966,10 @@ audio.addEventListener('ended', sleepAtEnd);
 audio.addEventListener('timeupdate', readPhoneSleep);
 
 function paintSleep() {
-  const on = switchOn(SLEEP), left = sleep.on ? sleepLeft() : null;
-  document.querySelector('.pc-app').classList.toggle('pc-sleeps', on);
+  const left = sleep.on ? sleepLeft() : null;
   const text = sleep.on ? sleepLabel(sleep.end, left) : '';
   const words = !sleep.on ? 'Sleep timer' : sleep.end ? 'Sleep timer, stops at the end of the episode' : 'Sleep timer, ' + parseInt(text, 10) + ' min left';
   for (const b of [$('mini-sleep'), $('pl-sleep')]) {
-    b.hidden = !on;
     setText(b.querySelector('.pc-moon-left'), text);
     b.classList.toggle('pc-moon-on', sleep.on);
     b.setAttribute('aria-label', words);
@@ -2041,7 +2035,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSleepRo
 if (!W) {
   say('Wizard system functions are unavailable. Open Podcasts through Wizard.', 'error');
 } else {
-  W.ready({ name: 'wizard-podcasts', version: '0.5.23' });
+  W.ready({ name: 'wizard-podcasts', version: '0.5.24' });
   // Domain Back: close the page on top (show, episode, player), then Discover -> My feed; at My feed the core decides.
   W.back.register({ canGoBack: () => state.stack.length > 0 || state.tab !== 'feed' || sleepRow.isConnected,
     back: () => { if (sleepRow.isConnected) closeSleepRow(); else popView(); } });
