@@ -2002,7 +2002,7 @@ def test_phone_player_unit():
     node = shutil.which('node')
     if not node:
         pytest.skip('node not installed')
-    r = subprocess.run([node, '--test', str(ROOT / 'tests/phone_player.test.cjs'), str(ROOT / 'tests/item_links.test.cjs'), str(ROOT / 'tests/tap_opens.test.cjs')], capture_output=True, text=True, timeout=120)
+    r = subprocess.run([node, '--test', str(ROOT / 'tests/phone_player.test.cjs'), str(ROOT / 'tests/item_links.test.cjs'), str(ROOT / 'tests/tap_opens.test.cjs'), str(ROOT / 'tests/sleep_timer.test.cjs')], capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stdout[-4000:] + r.stderr[-2000:]
 
 

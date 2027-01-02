@@ -398,3 +398,38 @@
   .pc-ep.pc-taps .pc-clamp { -webkit-line-clamp: 3; }
   .pc-ep.pc-taps > .pc-rowplay:last-child { margin-right: 46px; }
 }
+
+/* issue 50: the sleep timer's moon (on the bar and beside the main controls) and its row of times. */
+.pc-moon { flex: none; display: flex; align-items: center; justify-content: center; gap: 4px; min-width: 44px; height: 44px; padding: 0 10px; border-radius: var(--r-pill); color: var(--ink-2); font-size: var(--wz-text-md, .875rem); font-weight: 700; font-variant-numeric: tabular-nums; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.pc-moon[hidden] { display: none; }
+.pc-moon svg { flex: none; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
+.pc-moon:active, .pc-moon[aria-expanded="true"] { background: var(--fill); }
+@media (hover: hover) { .pc-moon:hover { background: var(--fill); } }
+#mini-sleep { min-width: 84px; }  /* the minutes don't push play/pause aside */
+.pc-moon-on { color: var(--accent); }
+.pc-moon-on svg { fill: currentColor; }
+.pc-moon-left:empty { display: none; }
+.pc-controls { position: relative; }
+/* beside +30; play/pause stays in the middle */
+.pc-moon-lg { position: absolute; left: calc(50% + 160px); top: 50%; transform: translateY(-50%); flex-direction: column; gap: 0; width: 52px; height: 52px; padding: 0; }
+.pc-moon-lg svg { width: 24px; height: 24px; }
+.pc-sleeprow { position: absolute; left: 12px; right: 12px; bottom: calc(100% + 8px); z-index: 6; display: grid; gap: 8px; max-width: 460px; margin-left: auto; padding: 8px; border-radius: var(--r); text-align: center; color: var(--ink);
+  background: linear-gradient(color-mix(in srgb, var(--wz-text) 6%, transparent), color-mix(in srgb, var(--wz-text) 6%, transparent)), var(--wz-panel, color-mix(in srgb, var(--wz-text) 10%, var(--wz-base))); border: 1px solid var(--line-2); box-shadow: 0 8px 28px color-mix(in srgb, var(--wz-base) 50%, transparent); }
+.pc-controls .pc-sleeprow { left: 0; right: 0; margin: 0 auto; }
+.pc-sleep-times { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(0, 1.35fr); gap: 6px; }
+.pc-sleep-b { min-height: 60px; display: grid; align-content: center; justify-items: center; border-radius: var(--r-tile); background: var(--fill); border: 1px solid var(--line); color: var(--ink); }
+.pc-sleep-b b { font-size: 1.125rem; font-variant-numeric: tabular-nums; }
+.pc-sleep-b small { font-size: var(--wz-text-sm, .8125rem); color: var(--ink-2); white-space: nowrap; }
+.pc-sleep-b.pc-sleep-last { background: var(--accent); border-color: var(--accent); }
+.pc-sleep-last, .pc-sleep-last small { color: var(--on-accent); }
+.pc-sleep-run { display: flex; align-items: center; gap: 6px; }
+.pc-sleep-now { flex: 1; min-width: 0; padding-left: 8px; text-align: left; font-weight: 600; }
+.pc-sleep-act { min-width: 72px; min-height: 48px; padding: 0 14px; border-radius: var(--r-tile); background: var(--fill); border: 1px solid var(--line); color: var(--ink); font-weight: 700; }
+.pc-sleep-act:disabled { opacity: .45; }
+.pc-sleep-old { margin: 0; padding: 8px; }
+@container wz-app (width < 700px) {
+  .pc-sleeps .pc-mini-time { display: none; }  /* the moon takes its place */
+  .pc-sleeps .pc-controls { gap: 10px; }
+  .pc-moon-lg { left: auto; right: 0; width: 48px; }
+  #mini-sleep { min-width: 44px; }
+}

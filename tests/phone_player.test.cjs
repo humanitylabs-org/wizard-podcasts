@@ -21,16 +21,17 @@ function fakeEl() {
   };
 }
 const TRACK = { id: 'ep:7', title: 'T', artist: 'S', album: 'S', stream: '/wizard-podcasts/api/episodes/7/audio', progress: '/wizard-podcasts/api/episodes/7/progress' };
-function rig({ apps = [APP], failLoad = false, initial = null, rate = false } = {}) {
+function rig({ apps = [APP], failLoad = false, initial = null, rate = false, sleep = false, timer = () => null } = {}) {
   const calls = [], el = fakeEl();
   let clock = 1000, snap = initial, tick = null;
+  const native = p => p && p.atEnd ? { atEnd: true, leftMs: null } : p && p.afterMs ? { atEnd: false, leftMs: p.afterMs } : null;
   const request = (method, params) => {
     calls.push([method, params]);
-    if (method === 'capabilities') return apps ? Promise.resolve({ v: 1, backgroundAudio: true, ...(apps.length ? { apps } : {}), ...(rate ? { methods: ['load', 'play', 'rate'] } : {}) }) : Promise.reject(new Error('Background audio unavailable'));
+    if (method === 'capabilities') return apps ? Promise.resolve({ v: 1, backgroundAudio: true, ...(apps.length ? { apps } : {}), ...(rate ? { methods: ['load', 'play', 'rate'] } : {}), ...(sleep ? { sleep: true } : {}) }) : Promise.reject(new Error('Background audio unavailable'));
     if (method === 'attach') return Promise.resolve({ sessionId: 'S1', appId: APP, index: -1, queue: [] });
     if (method === 'load') {
       if (failLoad) return Promise.reject(new Error('Untrusted track'));
-      snap = { sessionId: 'S1', appId: APP, index: 0, playing: true, wantPlaying: true, positionMs: params.positionMs, durationMs: 0, queue: params.queue };
+      snap = { sessionId: 'S1', appId: APP, index: 0, playing: true, wantPlaying: true, positionMs: params.positionMs, durationMs: 0, queue: params.queue, ...(sleep ? { sleep: native(params.sleep) } : {}) };
       return Promise.resolve(snap);
     }
     if (method === 'state') return Promise.resolve(snap || { sessionId: 'S1', appId: APP, index: -1, playing: false, wantPlaying: false, positionMs: 0, durationMs: 0, queue: [] });
@@ -38,12 +39,13 @@ function rig({ apps = [APP], failLoad = false, initial = null, rate = false } = 
     if (method === 'play') { snap = { ...snap, playing: true, wantPlaying: true }; return Promise.resolve(snap); }
     if (method === 'seek') { snap = { ...snap, positionMs: params.positionMs }; return Promise.resolve(snap); }
     if (method === 'stop') { snap = null; return Promise.resolve({}); }
+    if (method === 'sleep') { if (sleep === 'fails') return Promise.reject(new Error('Audio request refused')); snap = { ...snap, sleep: native(params) }; return Promise.resolve(snap); }
     if (method === 'rate') { snap = { ...snap, rate: params.value }; return Promise.resolve(snap); }
     return Promise.reject(new Error('unknown ' + method));
   };
   const a = create(el, {
     request, track: src => src === 'api/episodes/7/audio' ? TRACK : null,
-    startAt: () => 754.3, skip: () => ({ back: 15, forward: 30 }), now: () => clock,
+    startAt: () => 754.3, sleep: timer, skip: () => ({ back: 15, forward: 30 }), now: () => clock,
     every: fn => { tick = fn; return 1; },
   });
   const events = [];
@@ -267,4 +269,68 @@ test('in a browser the speed goes straight to the element', async () => {
   r.a.src = 'api/episodes/7/audio';
   r.a.playbackRate = 1.75;
   assert.equal(r.el.playbackRate, 1.75);
+});
+
+// Issue 50: the sleep timer lives in the phone's player.
+async function started(opts) {
+  const r = rig(opts);
+  await r.a.probe();
+  r.a.src = 'api/episodes/7/audio';
+  await r.a.play(); await flush();
+  return r;
+}
+test('sleep timer: who keeps it', async () => {
+  assert.equal((await started({ apps: null })).a.sleepSupport, 'page');
+  assert.equal((await started({ rate: true })).a.sleepSupport, 'old');
+  assert.equal((await started({ sleep: true })).a.sleepSupport, 'phone');
+});
+test('sleep timer: set, counted down, read back and cancelled on the phone player', async () => {
+  const r = await started({ sleep: true });
+  assert.equal(r.a.sleep, null);
+  const going = r.a.setSleep({ afterMs: 900000 });
+  assert.equal(r.a.sleep, undefined);  // on its way: the old answer no longer counts
+  await going;
+  assert.deepEqual(r.calls.find(c => c[0] === 'sleep')[1], { sessionId: 'S1', afterMs: 900000 });
+  r.advance(60000);
+  assert.deepEqual(r.a.sleep, { end: false, left: 840000 });
+  r.a.pause(); await flush();
+  assert.ok(r.a.sleep);
+  await r.a.setSleep({ off: true });
+  assert.equal(r.a.sleep, null);
+});
+test('sleep timer: a reload reads it back, and the player stopping by itself clears it', async () => {
+  const r = rig({ sleep: true, initial: { sessionId: 'S1', appId: APP, index: 0, playing: true, wantPlaying: true, positionMs: 5000, durationMs: 90000, queue: [TRACK], sleep: { atEnd: false, leftMs: 60000 } } });
+  await r.a.probe();
+  r.a.src = 'api/episodes/7/audio'; await flush();
+  assert.deepEqual(r.a.sleep, { end: false, left: 60000 });
+  r.set({ playing: false, wantPlaying: false, sleep: null }); r.poll(); await flush();
+  assert.equal(r.a.sleep, null);
+  assert.equal(r.a.paused, true);
+});
+test('sleep timer: another episode takes it along, also when set before the phone has loaded it', async () => {
+  let timer = { afterMs: 600000 };
+  const r = await started({ sleep: true, timer: () => timer });
+  assert.deepEqual(r.calls.find(c => c[0] === 'load')[1].sleep, timer);
+  const q = rig({ sleep: true, timer: () => timer });
+  timer = null;
+  await q.a.probe(); q.a.src = 'api/episodes/7/audio';
+  const playing = q.a.play();
+  await Promise.resolve(); await Promise.resolve();  // the load is on its way
+  timer = { atEnd: true }; await q.a.setSleep(timer);
+  await playing; await flush();
+  assert.equal(q.a.sleep.end, true);
+});
+test('sleep timer: an older phone app is never sent one, and a refusal is told', async () => {
+  const old = await started({ rate: true, timer: () => ({ afterMs: 1000 }) });
+  await old.a.setSleep({ afterMs: 1000 });
+  assert.ok(!names(old.calls).includes('sleep'));
+  assert.equal(old.calls.find(c => c[0] === 'load')[1].sleep, undefined);
+  const r = await started({ sleep: 'fails' });
+  await assert.rejects(r.a.setSleep({ afterMs: 1000 }));
+});
+test('sleep timer: gone when another app takes the player', async () => {
+  const r = await started({ sleep: true, timer: () => ({ afterMs: 600000 }) });
+  assert.ok(r.a.sleep);
+  r.takeOver(); r.poll(); await flush();
+  assert.equal(r.a.sleep, null);
 });
