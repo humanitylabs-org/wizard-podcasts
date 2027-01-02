@@ -344,9 +344,9 @@ function saveRoot() {
 async function showRoot() {
   if (state.tab === 'feed') {
     if (thumb) { gap = feedGap; keepGap(); } else $('main').scrollTop = feedScroll;
-    return loadFeed().catch(e => say(e.message, 'error'));
+    return loadFeed(false, switchOn(TAP_OPENS) ? state.feed.length : 0).catch(e => say(e.message, 'error'));
   }
-  await loadDiscover();
+  await loadDiscover(switchOn(TAP_OPENS));
   if (currentView() === 'discover') $('main').scrollTop = discoverScroll;
 }
 // The nav bar: one tap switches roots from anywhere (pages above are dropped); tapping the root already shown
@@ -367,12 +367,45 @@ function setTab(tab) {
 }
 $('nav-feed').onclick = () => setTab('feed');
 $('nav-discover').onclick = () => setTab('discover');
-function openView(view, id) {
+function openView(view, id, ep) {
   if (state.stack.at(-1)?.view === view && state.stack.at(-1)?.id === id) return;
   saveRoot();
-  state.stack.push({ view, id });
+  saveShowPlace();
+  state.stack.push({ view, id, ep });
   paint();
+  if (ep) renderEpisode(ep);  // what the row already knows, at once; load() fills in the rest
   load(view, id);
+}
+// Issue 49: a show's page opens episodes too, so Back returns to the row he left, also among rows loaded with More.
+function saveShowPlace() {
+  const top = state.stack.at(-1);
+  if (!switchOn(TAP_OPENS) || top?.view !== 'show' || state.show?.id !== top.id) return;
+  top.place = { scroll: $('main').scrollTop, rows: state.showEpisodes.length };
+}
+async function backToShow(top) {
+  const { scroll, rows } = top.place;
+  delete top.place;
+  const m = $('main');
+  const ready = state.show?.id === top.id;  // its rows are still on the page: show the place before reading again
+  if (ready) m.scrollTop = scroll;
+  const at = m.scrollTop;
+  try {
+    const data = await episodePages((limit, offset) => 'api/shows/' + top.id + '?limit=' + limit + '&offset=' + offset, rows);
+    if (state.stack.at(-1) !== top) return;
+    const moved = m.scrollTop !== at ? m.scrollTop : ready ? at : scroll;
+    renderShow(data);
+    m.scrollTop = moved;
+  } catch (e) { say(e.message, 'error'); }
+}
+// Every row that was loaded, read again (the Wizard hands out 500 at most per call).
+async function episodePages(path, rows) {
+  const data = await api(path(Math.min(500, Math.max(PAGE, rows)), 0));
+  while (data.episodes.length < rows) {
+    const next = await api(path(500, data.episodes.length));
+    if (!next.episodes.length) break;
+    data.episodes.push(...next.episodes);
+  }
+  return data;
 }
 // Back: close the page on top; from Discover go to My feed; at My feed the shell decides (never trapped).
 function popView() {
@@ -380,7 +413,7 @@ function popView() {
     state.stack.pop();
     paint();
     const top = state.stack.at(-1);
-    if (top) load(top.view, top.id); else showRoot();
+    if (top?.place) backToShow(top); else if (top) load(top.view, top.id); else showRoot();
     return true;
   }
   if (state.tab !== 'feed') { setTab('feed'); return true; }
@@ -401,7 +434,12 @@ async function load(view, id) {
     if (view === 'feed') return await loadFeed();
     if (view === 'discover') return await loadDiscover();
     if (view === 'show') return renderShow(await api('api/shows/' + id + '?limit=' + PAGE));
-    if (view === 'episode') return renderEpisode(await api('api/episodes/' + id));
+    if (view === 'episode') {
+      const top = state.stack.at(-1);
+      if (top?.ep?.preview) return await loadPreviewPage(top);
+      const ep = await api('api/episodes/' + id);
+      return state.stack.at(-1) === top ? renderEpisode(ep) : undefined;  // another page was opened meanwhile
+    }
     if (view === 'player') return renderPlayer();
   } catch (e) { say(e.message, 'error'); }
 }
@@ -464,8 +502,8 @@ function setFilter(change) {
   if (thumb) gap = 0; else $('main').scrollTop = 0;
   loadFeed();
 }
-function feedPath(offset = 0) {
-  const qs = new URLSearchParams({ limit: String(PAGE) });
+function feedPath(offset = 0, limit = PAGE) {
+  const qs = new URLSearchParams({ limit: String(limit) });
   if (filter.show != null) qs.set('show_id', filter.show);
   if (filter.state !== 'unplayed') qs.set('state', filter.state);
   if (filter.sort === 'oldest') qs.set('sort', 'oldest');
@@ -597,6 +635,7 @@ async function unfollow(show) {
     await api('api/shows/' + show.id + '/unsubscribe', {});
     closeSheet();
     if (state.current?.show_id === show.id) unloadPlayer();
+    for (const i of disc.items) if (i.followed === show.id) i.followed = null;
     if (filter.show === show.id) { filter.show = null; saveFilter(); }
     const undo = async () => { await api('api/subscribe', { url: show.feed_url, auto_download: show.auto_download }); reload(); };
     if (currentView() === 'show') finish('Unfollowed ' + show.title, undo);
@@ -686,9 +725,9 @@ function swipeable(li, onSkip) {
 const searching = () => !!$('search-input').value.trim();
 const disc = { items: [], cursor: '0', done: false, loading: false, at: 0, seq: 0, poll: 0 };
 const DISC_PAGE = 20;
-async function loadDiscover() {
+async function loadDiscover(keep = false) {
   paintDiscover();
-  if (searching()) return;
+  if (searching() || (keep && disc.items.length && !disc.building)) return;  // Back to the cards he left, not new picks
   if (!disc.items.length || Date.now() - disc.at > 10 * 60000) await discFetch(true);
 }
 function paintDiscover() {
@@ -771,6 +810,29 @@ function thumbButton(dir, item, onPick) {
   b.onclick = onPick;
   return b;
 }
+// Follow / Following for a recommended show: on its card, and on its newest episode's page.
+function followToggle(btn, item) {
+  let showId = (switchOn(TAP_OPENS) && item.followed) || null;
+  const paintFollow = on => { if (btn.onclick !== run) return; btn.textContent = on ? 'Following' : 'Follow'; btn.setAttribute('aria-pressed', String(on)); btn.setAttribute('aria-label', (on ? 'Unfollow ' : 'Follow ') + item.title); };
+  const run = async () => {
+    btn.disabled = true;
+    try {
+      if (showId) {  // a second tap takes the follow back (not a 'less like this')
+        await api('api/shows/' + showId + '/unsubscribe', { undo: true });
+        if (state.current?.show_id === showId) unloadPlayer();
+        showId = item.followed = null; paintFollow(false);
+      } else {
+        const r = await api('api/subscribe', { url: item.feed_url });
+        showId = item.followed = r.show.id; paintFollow(true);
+        toast('Following ' + r.show.title);
+        youtubeHint(r.show);
+      }
+    } catch (e) { say(e.message, 'error'); }
+    finally { btn.disabled = false; }
+  };
+  btn.onclick = run;  // the episode page reuses its button: an answer that comes back late never repaints another show's
+  paintFollow(!!showId);
+}
 function cardRow(item) {
   const li = el('li', 'pc-card');
   li.dataset.feed = item.feed_url;
@@ -794,6 +856,14 @@ function cardRow(item) {
   open.setAttribute('aria-label', 'Preview ' + item.title + (lt && lt.title ? ': ' + lt.title : ''));
   open.disabled = !(lt && lt.playable);
   open.onclick = () => previewShow(item);
+  let play = null;
+  if (switchOn(TAP_OPENS)) {
+    const ep = previewEpisode(item);
+    open.setAttribute('aria-label', 'Open ' + item.title + (lt && lt.title ? ': ' + lt.title : ''));
+    open.onclick = () => openView('episode', ep.id, ep);
+    play = playButton(ep, () => previewShow(item));
+    play.disabled = open.disabled;
+  }
   const acts = el('div', 'pc-card-acts');
   const up = thumbButton(1, item, async () => {
     const v = up.getAttribute('aria-pressed') === 'true' ? 0 : 1;
@@ -805,26 +875,8 @@ function cardRow(item) {
   const down = thumbButton(-1, item, () => dislikeCard(li, item));
   const follow = el('button', 'pc-follow');
   follow.type = 'button';
-  let showId = null;
-  const paintFollow = on => { follow.textContent = on ? 'Following' : 'Follow'; follow.setAttribute('aria-pressed', String(on)); follow.setAttribute('aria-label', (on ? 'Unfollow ' : 'Follow ') + item.title); };
-  paintFollow(false);
-  follow.onclick = async () => {
-    follow.disabled = true;
-    try {
-      if (showId) {  // a second tap takes the follow back (not a 'less like this')
-        await api('api/shows/' + showId + '/unsubscribe', { undo: true });
-        if (state.current?.show_id === showId) unloadPlayer();
-        showId = null; paintFollow(false);
-      } else {
-        const r = await api('api/subscribe', { url: item.feed_url });
-        showId = r.show.id; paintFollow(true);
-        toast('Following ' + r.show.title);
-        youtubeHint(r.show);
-      }
-    } catch (e) { say(e.message, 'error'); }
-    finally { follow.disabled = false; }
-  };
-  acts.append(up, down, follow);
+  followToggle(follow, item);
+  acts.append(up, down, ...(play ? [play] : []), follow);
   li.append(open, acts);
   return li;
 }
@@ -860,17 +912,35 @@ function renderDiscoverKeep() {
 // Preview: the show's newest episode plays in the usual player without following it; nothing is saved.
 function previewShow(item) {
   if (state.current?.preview && state.current.feed_url === item.feed_url) { togglePlay(); return; }
+  playEpisode(previewEpisode(item));
+}
+function previewEpisode(item) {
   const lt = item.latest || {};
-  playEpisode({ id: 'preview:' + item.feed_url, preview: true, feed_url: item.feed_url, show_id: null, title: lt.title || item.title,
+  return { id: 'preview:' + item.feed_url, preview: true, item, feed_url: item.feed_url, show_id: null, title: lt.title || item.title,
     show_title: item.title, artwork: item.artwork, published: lt.published || 0, duration: 0, position: 0, position_at: 0, played: false,
-    audio: 'api/discover/audio?feed_url=' + encodeURIComponent(item.feed_url) });
+    audio: 'api/discover/audio?feed_url=' + encodeURIComponent(item.feed_url) };
+}
+
+// The page of a recommended episode: its description is read from the show's feed the first time it is opened.
+async function loadPreviewPage(top) {
+  const ep = top.ep;
+  if (ep.notes_html === undefined) {
+    ep.notes_error = '';
+    renderEpisode(ep);
+    try {
+      const d = await api('api/discover/episode?feed_url=' + encodeURIComponent(ep.feed_url));
+      Object.assign(ep, { notes_html: d.notes_html, duration: d.duration || ep.duration, published: d.published || ep.published });
+    } catch (e) { ep.notes_error = e.message; }
+    if (state.stack.at(-1) !== top) return;
+  }
+  renderEpisode(ep);
 }
 
 // ------------------------------------------------------------------ feed
 let feedSeq = 0;
-async function loadFeed(append = false) {
+async function loadFeed(append = false, rows = 0) {
   const seq = ++feedSeq;
-  const data = await api(feedPath(append ? state.feed.length : 0));
+  const data = rows > PAGE ? await episodePages((limit, offset) => feedPath(offset, limit), rows) : await api(feedPath(append ? state.feed.length : 0));
   if (seq !== feedSeq) return;
   state.shows = data.shows || [];
   // A remembered show that is no longer followed falls back to All.
@@ -886,6 +956,22 @@ async function loadFeed(append = false) {
   });
 }
 $('feed-more').onclick = () => loadFeed(true).catch(e => say(e.message, 'error'));
+
+// The play button of a row or card. Its icon is swapped only when the state changes (see paintPlayer).
+function playButton(ep, run) {
+  const b = el('button', 'pc-rowplay');
+  b.type = 'button';
+  b.dataset.ep = String(ep.id); b.dataset.title = ep.title;
+  b.onclick = run;
+  paintPlayButton(b);
+  return b;
+}
+function paintPlayButton(b) {
+  const playing = !!state.current && String(state.current.id) === b.dataset.ep && !audio.paused;
+  setIcon(b, playing ? 'pause' : 'play');
+  b.setAttribute('aria-label', (playing ? 'Pause ' : 'Play ') + b.dataset.title);
+}
+function paintPlayButtons() { for (const b of document.querySelectorAll('.pc-rowplay')) paintPlayButton(b); }
 
 function episodeRow(ep, { showShow = true, grouped = false } = {}) {
   const li = el('li', 'pc-ep' + (ep.played || ep.skipped ? ' pc-played' : ''));
@@ -922,6 +1008,13 @@ function episodeRow(ep, { showShow = true, grouped = false } = {}) {
   open.onclick = () => { if (li.__swiped) return; if (state.current?.id === ep.id) togglePlay(); else playEpisode(ep); };
   open.setAttribute('aria-label', 'Play ' + ep.title);
   li.append(open);
+  if (switchOn(TAP_OPENS)) {  // issue 49: the row opens the episode's page; its own button plays and pauses
+    li.classList.add('pc-taps');
+    const run = open.onclick;
+    open.onclick = () => { if (!li.__swiped) openView('episode', ep.id, ep); };
+    open.setAttribute('aria-label', 'Open ' + ep.title);
+    li.append(playButton(ep, run));
+  }
   if (!ep.played) {
     const on = !ep.skipped;
     const x = el('button', 'pc-skip');
@@ -1017,11 +1110,14 @@ function renderEpisode(ep) {
   epArt($('ep-art'), ep);
   $('ep-show').textContent = ep.show_title || '';
   $('ep-show').onclick = () => openView('show', ep.show_id);
+  $('ep-show').disabled = !!ep.preview;
   $('ep-title').textContent = ep.title;
   $('ep-meta').textContent = [postedFull(ep.published), ep.duration ? minutes(ep.duration) : ''].filter(Boolean).join(' · ');
   paintEpisodePlay();
-  const d = ep.download;
   const dl = $('ep-download');
+  dl.hidden = !!ep.preview;
+  if (ep.preview) return renderPreviewRest(ep);
+  const d = ep.download;
   dl.disabled = false;
   if (d.state === 'done') { dl.textContent = 'Remove download'; dl.onclick = () => episodeAction(ep, 'delete-download', 'Download removed'); }
   else if (d.state === 'queued' || d.state === 'downloading') { dl.textContent = 'Stop download'; dl.onclick = () => episodeAction(ep, 'delete-download', 'Download stopped'); }
@@ -1029,6 +1125,7 @@ function renderEpisode(ep) {
   const note = d.state === 'downloading' ? 'Downloading' + (d.size_bytes ? ' ' + Math.round(100 * d.progress_bytes / d.size_bytes) + '%' : '…')
     : d.state === 'failed' ? (d.error || 'Download failed') : '';
   $('ep-dl-note').hidden = !note; $('ep-dl-note').textContent = note;
+  $('ep-mark').disabled = false; $('ep-mark').removeAttribute('aria-pressed'); $('ep-mark').removeAttribute('aria-label');
   $('ep-mark').textContent = ep.played ? 'Mark unplayed' : 'Mark played';
   $('ep-mark').onclick = async () => {
     try {
@@ -1043,6 +1140,15 @@ function renderEpisode(ep) {
   renderNotes($('ep-notes'), ep.notes_html);
   clearTimeout(epPoll);
   if (['queued', 'downloading'].includes(d.state)) epPoll = setTimeout(() => { if (currentView() === 'episode' && state.episode?.id === ep.id && !document.hidden) load('episode', ep.id); }, 4000);
+}
+// A recommended episode (not followed): Follow instead of Mark played, nothing to download, its description or why not.
+function renderPreviewRest(ep) {
+  clearTimeout(epPoll);
+  $('ep-dl-note').hidden = true;
+  $('ep-mark').disabled = false;
+  followToggle($('ep-mark'), ep.item);
+  renderNotes($('ep-notes'), ep.notes_html);
+  if (!$('ep-notes').childNodes.length) $('ep-notes').append(el('p', 'pc-note', ep.notes_error || (ep.notes_html === undefined ? 'Loading the description…' : 'This episode has no description.')));
 }
 function paintEpisodePlay() {
   const ep = state.episode;
@@ -1153,6 +1259,8 @@ function resultRow(item) {
 // device see one state. All off by default; re-read when the page comes back to the front.
 const SW_HEAD = { 'X-Wizard-Switch': '1' };
 let switches = [];
+const TAP_OPENS = 'tap-opens-page';  // issue 49
+function switchOn(id) { return switches.some(s => s.id === id && s.on); }
 async function loadSwitches() {
   const was = JSON.stringify(switches);
   try {
@@ -1183,7 +1291,9 @@ function phoneStartAt() {
 function applySwitches() {
   plNotesFor = null;
   const v = currentView();
-  if (v === 'feed') renderFeed();
+  if (v === 'feed' && state.shows.length) renderFeed();
+  if (v === 'show' && state.show) load('show', state.show.id);
+  if (v === 'discover' && !searching()) renderDiscoverKeep();
   if (v === 'episode' && state.episode) renderEpisode(state.episode);
   if (state.current) { paintPlayer(); mediaSession(state.current); }
 }
@@ -1303,6 +1413,7 @@ function playEpisode(ep) {
   markCurrentRow();
 }
 function markCurrentRow() {
+  paintPlayButtons();
   for (const n of document.querySelectorAll('.pc-ep.pc-current, .pc-card.pc-current')) n.classList.remove('pc-current');
   if (!state.current) return;
   const sel = state.current.preview ? '.pc-card[data-feed="' + CSS.escape(state.current.feed_url) + '"]' : '.pc-ep[data-id="' + state.current.id + '"]';
@@ -1508,10 +1619,10 @@ audio.addEventListener('play', () => {
   audio.playbackRate = state.settings.speed;
   holdUpdates();
   if (W && !state.ducked && !audio.native) { state.ducked = true; W.audio.duck(true); }  // the phone's player is ours: never duck it
-  paintPlayer(); paintEpisodePlay();
+  paintPlayer(); paintEpisodePlay(); paintPlayButtons();
 });
 audio.addEventListener('pause', async () => {
-  paintPlayer(); paintEpisodePlay();
+  paintPlayer(); paintEpisodePlay(); paintPlayButtons();
   if (W && state.ducked) { state.ducked = false; W.audio.duck(false); }
   await saveProgress(true);
   if (audio.paused) holdUpdates();

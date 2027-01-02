@@ -33,7 +33,7 @@ view:
     dist: web
 health: /healthz
 # Feature switches (wizard.app-switches/1, wizard-os docs/APP_SWITCHES.md): the App Manager lists and flips them, so the
-# WizardOS Tracker's Try it works the same in every browser. None right now (the list is empty).
+# WizardOS Tracker's Try it works the same in every browser.
 switches:
   contract: wizard.app-switches/1
   path: /api/switches

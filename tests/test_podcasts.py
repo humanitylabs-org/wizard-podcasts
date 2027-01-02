@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 
@@ -2001,7 +2002,7 @@ def test_phone_player_unit():
     node = shutil.which('node')
     if not node:
         pytest.skip('node not installed')
-    r = subprocess.run([node, '--test', str(ROOT / 'tests/phone_player.test.cjs'), str(ROOT / 'tests/item_links.test.cjs')], capture_output=True, text=True, timeout=120)
+    r = subprocess.run([node, '--test', str(ROOT / 'tests/phone_player.test.cjs'), str(ROOT / 'tests/item_links.test.cjs'), str(ROOT / 'tests/tap_opens.test.cjs')], capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stdout[-4000:] + r.stderr[-2000:]
 
 
@@ -2298,3 +2299,55 @@ console.log(JSON.stringify({ got, log }));'''
     tu = js.split("audio.addEventListener('timeupdate', () => {")[1].split('});')[0]
     assert 'if (state.playHold && audio.native) holdUpdates();' in tu
     assert js.count('W.update.hold(') == 1
+
+
+# ------------------------------------------------------------------ issue 49: read about an episode before playing it
+
+def test_discover_episode_notes_come_from_the_feed_and_nothing_is_followed(monkeypatch):
+    feed = 'https://feeds.example.com/p49.xml'
+    play = 'https://track.example.com/r/cdn.example.com/b.mp3?src=apple'
+    src = {'title': 'Episode B', 'published': 5, 'url': play}
+    pool = {'built_at': P.now(), 'genre_ids': {}, 'shows': {feed: {'feed_url': feed, 'source': 'rss', 'title': 'P49', 'artwork': '', 'latest': src}}}
+    monkeypatch.setattr(D, 'load_pool', lambda: pool)
+    eps = [{'url': 'https://cdn.example.com/a.mp3', 'title': 'Episode A', 'notes': '<p>A</p>', 'duration': 1, 'published': 9},
+           {'url': 'https://cdn.example.com/b.mp3', 'title': 'Episode B', 'notes': '<p>About B</p>', 'duration': 90, 'published': 6}]
+    reads = []
+    monkeypatch.setattr(P, '_fetch_feed', lambda url, *a: (reads.append(url), ({'episodes': eps}, None))[1])
+    before = [r['id'] for r in P.q('SELECT id FROM shows')]
+    path = '/api/discover/episode?feed_url=' + quote(feed, safe='')
+    try:
+        for _ in range(2):
+            r, d = req('GET', path)
+            assert r.status == 200
+            got = json.loads(d)
+            # the episode the card plays (not the feed's newest), with its length and date
+            assert (got['title'], got['notes_html'], got['duration'], got['published']) == ('Episode B', '<p>About B</p>', 90, 6)
+        assert reads == [feed]  # read once, then kept
+        assert [r['id'] for r in P.q('SELECT id FROM shows')] == before
+        assert D.match_episode(eps, dict(src, title='Gone')) is None  # never another episode's description
+        assert D.match_episode(eps, {'url': 'http://cdn.example.com/a.mp3?x=1', 'title': ''})['title'] == 'Episode A'
+        assert req('GET', '/api/discover/episode?feed_url=https%3A%2F%2Fother.example%2Ff')[0].status == 404  # only Discover's shows
+        P.write(lambda c: c.execute("DELETE FROM discover_cache WHERE key LIKE 'preview:%'"))
+
+        def broken(url, *a):
+            raise netfetch.FetchError('The server answered 500 for that feed.')
+        monkeypatch.setattr(P, '_fetch_feed', broken)
+        r, d = req('GET', path)
+        assert r.status == 502 and 'Could not read the description' in json.loads(d)['error']
+        # YouTube: its feed fails now and then, the video's own page has the description
+        yt = youtube.feed_url('UC' + 'z' * 22)
+        pool['shows'][yt] = {'feed_url': yt, 'source': 'youtube', 'channel_id': 'UC' + 'z' * 22, 'title': 'Chan',
+                             'latest': {'title': 'V', 'published': 5, 'url': youtube.WATCH + 'abcdefghijk'}}
+        monkeypatch.setattr(youtube, '_page', lambda url: 'x "shortDescription":"Say \\"hi\\"\\n\\n<b>two</b>","y":1')
+        got = json.loads(req('GET', '/api/discover/episode?feed_url=' + quote(yt, safe=''))[1])
+        assert got['notes_html'].startswith('<p>Say "hi"</p><p>') and '<b>' not in got['notes_html']
+    finally:
+        P.write(lambda c: c.execute("DELETE FROM discover_cache WHERE key LIKE 'preview:%'"))
+
+
+def test_tap_opens_page_switch_is_off_by_default_and_linked():
+    import server as S
+    sw = next(s for s in S.SWITCHES if s['id'] == 'tap-opens-page')
+    assert sw['default'] is False and sw['reason'] == 'preference' and sw['issues'] == ['humanitylabs-org/wizard-podcasts#49']
+    css = (ROOT / 'web/styles.css').read_text()
+    assert re.search(r'\.pc-rowplay \{[^}]*width: 44px; height: 44px;', css)
