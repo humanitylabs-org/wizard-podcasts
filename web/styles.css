@@ -255,7 +255,9 @@
 @media (hover: hover) { .pc-mini-x:hover { background: var(--fill); color: var(--ink); } }
 
 /* toast with Undo, above the dock (and so above the phone's nav bar) */
-.pc-toast { position: absolute; left: 12px; right: 12px; bottom: calc(100% + 8px); z-index: 5; display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 4px 6px 4px 16px; border-radius: var(--r); background: var(--solid-2); border: 1px solid var(--line-2); color: var(--ink); font-size: var(--wz-text-md, .875rem); box-shadow: 0 8px 28px color-mix(in srgb, var(--wz-base) 50%, transparent); }
+.pc-toast { position: absolute; left: 12px; right: 12px; bottom: calc(100% + 8px); z-index: 5; display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 4px 6px 4px 16px; border-radius: var(--r); 
+  /* floats over rows: a light tint over the kit's opaque panel, so nothing shows through inside WizardOS */
+  background: linear-gradient(color-mix(in srgb, var(--wz-text) 6%, transparent), color-mix(in srgb, var(--wz-text) 6%, transparent)), var(--wz-panel, color-mix(in srgb, var(--wz-text) 10%, var(--wz-base))); border: 1px solid var(--line-2); color: var(--ink); font-size: var(--wz-text-md, .875rem); box-shadow: 0 8px 28px color-mix(in srgb, var(--wz-base) 50%, transparent); }
 .pc-toast span { flex: 1; min-width: 0; }
 .pc-toast-btn { min-height: 44px; padding: 0 14px; border-radius: var(--r-tile); color: var(--accent); font-weight: 700; }
 @container wz-app (min-width: 760px) { .pc-toast { left: auto; width: 420px; } }
