@@ -405,6 +405,7 @@
 .pc-moon svg { flex: none; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
 .pc-moon:active, .pc-moon[aria-expanded="true"] { background: var(--fill); }
 @media (hover: hover) { .pc-moon:hover { background: var(--fill); } }
+#mini-sleep { min-width: 84px; }  /* the minutes don't push play/pause aside */
 .pc-moon-on { color: var(--accent); }
 .pc-moon-on svg { fill: currentColor; }
 .pc-moon-left:empty { display: none; }
@@ -430,5 +431,5 @@
   .pc-sleeps .pc-mini-time { display: none; }  /* the moon takes its place */
   .pc-sleeps .pc-controls { gap: 10px; }
   .pc-moon-lg { left: auto; right: 0; width: 48px; }
+  #mini-sleep { min-width: 44px; }
 }
-@container wz-app (min-width: 700px) { #mini-sleep { min-width: 84px; } }  /* the minutes don't push play/pause aside */
