@@ -2054,7 +2054,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSleepRo
 if (!W) {
   say('Wizard system functions are unavailable. Open Podcasts through Wizard.', 'error');
 } else {
-  W.ready({ name: 'wizard-podcasts', version: '0.5.21' });
+  W.ready({ name: 'wizard-podcasts', version: '0.5.22' });
   // Domain Back: close the page on top (show, episode, player), then Discover -> My feed; at My feed the core decides.
   W.back.register({ canGoBack: () => state.stack.length > 0 || state.tab !== 'feed' || sleepRow.isConnected,
     back: () => { if (sleepRow.isConnected) closeSleepRow(); else popView(); } });
