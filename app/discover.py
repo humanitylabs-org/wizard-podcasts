@@ -1080,13 +1080,14 @@ def _bare(url):
 
 def match_episode(episodes, src):
     """The feed's entry for the episode a card plays. Apple's address can differ from the feed's in its query or tracking
-    prefix, so the title decides when the address doesn't. None when the feed doesn't list it (never another episode)."""
-    for same in (lambda e: e['url'] == src['url'], lambda e: youtube.video_id(src['url']) is None and _bare(e['url']) == _bare(src['url']),
-                 lambda e: bool(key(src['title'])) and key(e['title']) == key(src['title'])):
-        hit = next((e for e in episodes if same(e)), None)
-        if hit:
-            return hit
-    return None
+    prefix, so the title decides when the address doesn't, then the address without its query when only one entry has it
+    (some hosts tell episodes apart by the query alone). None when the feed doesn't list it (never another episode)."""
+    title, bare = key(src['title']), youtube.video_id(src['url']) is None and _bare(src['url'])
+    hits = [e for e in episodes if e['url'] == src['url']] or [e for e in episodes if title and key(e['title']) == title]
+    if hits:
+        return hits[0]
+    near = [e for e in episodes if bare and _bare(e['url']) == bare]
+    return near[0] if len(near) == 1 else None
 
 
 def preview_episode(feed_url):

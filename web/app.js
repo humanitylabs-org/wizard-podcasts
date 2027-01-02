@@ -635,9 +635,14 @@ async function unfollow(show) {
     await api('api/shows/' + show.id + '/unsubscribe', {});
     closeSheet();
     if (state.current?.show_id === show.id) unloadPlayer();
-    for (const i of disc.items) if (i.followed === show.id) i.followed = null;
+    const cards = disc.items.filter(i => i.followed === show.id);
+    for (const i of cards) i.followed = null;
     if (filter.show === show.id) { filter.show = null; saveFilter(); }
-    const undo = async () => { await api('api/subscribe', { url: show.feed_url, auto_download: show.auto_download }); reload(); };
+    const undo = async () => {
+      const r = await api('api/subscribe', { url: show.feed_url, auto_download: show.auto_download });
+      for (const i of cards) i.followed = r.show.id;
+      reload();
+    };
     if (currentView() === 'show') finish('Unfollowed ' + show.title, undo);
     else { toast('Unfollowed ' + show.title, undo); reload(); }
   } catch (e) { say(e.message, 'error'); }

@@ -72,3 +72,15 @@ test("Back to a show's page reads every row it had and keeps the place", async (
   off.saveShowPlace();
   assert.equal(off.state.stack[0].place, undefined, 'switch off: as before');
 });
+
+test('Unfollow marks the Discover card, and its Undo marks it followed again', async () => {
+  const disc = { items: [{ followed: 3 }, { followed: 4 }] };
+  let undo;
+  const c = vm.createContext({ disc, state: { current: null }, filter: { show: null }, closeSheet() {}, currentView: () => 'show', say: assert.fail, reload() {}, unloadPlayer() {},
+    finish: (_m, u) => { undo = u; }, api: async url => url === 'api/subscribe' ? { show: { id: 9 } } : {} });
+  vm.runInContext(fn('unfollow'), c);
+  await c.unfollow({ id: 3, title: 'Pod', feed_url: 'https://x/f' });
+  assert.deepEqual(disc.items.map(i => i.followed), [null, 4]);
+  await undo();
+  assert.deepEqual(disc.items.map(i => i.followed), [9, 4]);
+});

@@ -2326,6 +2326,9 @@ def test_discover_episode_notes_come_from_the_feed_and_nothing_is_followed(monke
         assert [r['id'] for r in P.q('SELECT id FROM shows')] == before
         assert D.match_episode(eps, dict(src, title='Gone')) is None  # never another episode's description
         assert D.match_episode(eps, {'url': 'http://cdn.example.com/a.mp3?x=1', 'title': ''})['title'] == 'Episode A'
+        by_query = [{'url': 'https://h.example/play.mp3?id=1', 'title': 'One'}, {'url': 'https://h.example/play.mp3?id=2', 'title': 'Two'}]
+        assert D.match_episode(by_query, {'url': 'https://h.example/play.mp3?id=2&s=apple', 'title': 'Two'})['title'] == 'Two'
+        assert D.match_episode(by_query, {'url': 'https://h.example/play.mp3?id=3', 'title': 'Three'}) is None
         assert req('GET', '/api/discover/episode?feed_url=https%3A%2F%2Fother.example%2Ff')[0].status == 404  # only Discover's shows
         P.write(lambda c: c.execute("DELETE FROM discover_cache WHERE key LIKE 'preview:%'"))
 
