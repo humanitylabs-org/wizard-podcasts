@@ -350,9 +350,9 @@ function saveRoot() {
 async function showRoot() {
   if (state.tab === 'feed') {
     if (thumb) { gap = feedGap; keepGap(); } else $('main').scrollTop = feedScroll;
-    return loadFeed(false, switchOn(TAP_OPENS) ? state.feed.length : 0).catch(e => say(e.message, 'error'));
+    return loadFeed(false, state.feed.length).catch(e => say(e.message, 'error'));
   }
-  await loadDiscover(switchOn(TAP_OPENS));
+  await loadDiscover(true);
   if (currentView() === 'discover') $('main').scrollTop = discoverScroll;
 }
 // The nav bar: one tap switches roots from anywhere (pages above are dropped); tapping the root already shown
@@ -385,7 +385,7 @@ function openView(view, id, ep) {
 // Issue 49: a show's page opens episodes too, so Back returns to the row he left, also among rows loaded with More.
 function saveShowPlace() {
   const top = state.stack.at(-1);
-  if (!switchOn(TAP_OPENS) || top?.view !== 'show' || state.show?.id !== top.id) return;
+  if (top?.view !== 'show' || state.show?.id !== top.id) return;
   top.place = { scroll: $('main').scrollTop, rows: state.showEpisodes.length };
 }
 async function backToShow(top) {
@@ -823,7 +823,7 @@ function thumbButton(dir, item, onPick) {
 }
 // Follow / Following for a recommended show: on its card, and on its newest episode's page.
 function followToggle(btn, item) {
-  let showId = (switchOn(TAP_OPENS) && item.followed) || null;
+  let showId = item.followed || null;
   const paintFollow = on => { if (btn.onclick !== run) return; btn.textContent = on ? 'Following' : 'Follow'; btn.setAttribute('aria-pressed', String(on)); btn.setAttribute('aria-label', (on ? 'Unfollow ' : 'Follow ') + item.title); };
   const run = async () => {
     btn.disabled = true;
@@ -864,17 +864,12 @@ function cardRow(item) {
     text.append(ep, when);
   }
   open.append(img, text);
-  open.setAttribute('aria-label', 'Preview ' + item.title + (lt && lt.title ? ': ' + lt.title : ''));
+  open.setAttribute('aria-label', 'Open ' + item.title + (lt && lt.title ? ': ' + lt.title : ''));
   open.disabled = !(lt && lt.playable);
-  open.onclick = () => previewShow(item);
-  let play = null;
-  if (switchOn(TAP_OPENS)) {
-    const ep = previewEpisode(item);
-    open.setAttribute('aria-label', 'Open ' + item.title + (lt && lt.title ? ': ' + lt.title : ''));
-    open.onclick = () => openView('episode', ep.id, ep);
-    play = playButton(ep, () => previewShow(item));
-    play.disabled = open.disabled;
-  }
+  const preview = previewEpisode(item);
+  open.onclick = () => openView('episode', preview.id, preview);
+  const play = playButton(preview, () => previewShow(item));
+  play.disabled = open.disabled;
   const acts = el('div', 'pc-card-acts');
   const up = thumbButton(1, item, async () => {
     const v = up.getAttribute('aria-pressed') === 'true' ? 0 : 1;
@@ -887,7 +882,7 @@ function cardRow(item) {
   const follow = el('button', 'pc-follow');
   follow.type = 'button';
   followToggle(follow, item);
-  acts.append(up, down, ...(play ? [play] : []), follow);
+  acts.append(up, down, play, follow);
   li.append(open, acts);
   return li;
 }
@@ -985,7 +980,7 @@ function paintPlayButton(b) {
 function paintPlayButtons() { for (const b of document.querySelectorAll('.pc-rowplay')) paintPlayButton(b); }
 
 function episodeRow(ep, { showShow = true, grouped = false } = {}) {
-  const li = el('li', 'pc-ep' + (ep.played || ep.skipped ? ' pc-played' : ''));
+  const li = el('li', 'pc-ep pc-taps' + (ep.played || ep.skipped ? ' pc-played' : ''));
   li.dataset.id = ep.id;
   li.dataset.showShow = showShow ? '1' : '';
   li.dataset.grouped = grouped ? '1' : '';
@@ -1015,17 +1010,10 @@ function episodeRow(ep, { showShow = true, grouped = false } = {}) {
     const w = el('span', 'pc-failed'); w.append(icon('warn')); w.title = 'Download failed';
     w.setAttribute('aria-label', 'Download failed'); open.append(w);
   }
-  // Tapping the row plays it (the playing row pauses); notes live behind the player's title.
-  open.onclick = () => { if (li.__swiped) return; if (state.current?.id === ep.id) togglePlay(); else playEpisode(ep); };
-  open.setAttribute('aria-label', 'Play ' + ep.title);
-  li.append(open);
-  if (switchOn(TAP_OPENS)) {  // issue 49: the row opens the episode's page; its own button plays and pauses
-    li.classList.add('pc-taps');
-    const run = open.onclick;
-    open.onclick = () => { if (!li.__swiped) openView('episode', ep.id, ep); };
-    open.setAttribute('aria-label', 'Open ' + ep.title);
-    li.append(playButton(ep, run));
-  }
+  // Issue 49: the row opens the episode's page; its own button plays and pauses. A swipe does neither.
+  open.onclick = () => { if (!li.__swiped) openView('episode', ep.id, ep); };
+  open.setAttribute('aria-label', 'Open ' + ep.title);
+  li.append(open, playButton(ep, () => { if (li.__swiped) return; if (state.current?.id === ep.id) togglePlay(); else playEpisode(ep); }));
   if (!ep.played) {
     const on = !ep.skipped;
     const x = el('button', 'pc-skip');
@@ -1270,7 +1258,6 @@ function resultRow(item) {
 // device see one state. All off by default; re-read when the page comes back to the front.
 const SW_HEAD = { 'X-Wizard-Switch': '1' };
 let switches = [];
-const TAP_OPENS = 'tap-opens-page';  // issue 49
 function switchOn(id) { return switches.some(s => s.id === id && s.on); }
 async function loadSwitches() {
   const was = JSON.stringify(switches);
@@ -2054,7 +2041,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSleepRo
 if (!W) {
   say('Wizard system functions are unavailable. Open Podcasts through Wizard.', 'error');
 } else {
-  W.ready({ name: 'wizard-podcasts', version: '0.5.22' });
+  W.ready({ name: 'wizard-podcasts', version: '0.5.23' });
   // Domain Back: close the page on top (show, episode, player), then Discover -> My feed; at My feed the core decides.
   W.back.register({ canGoBack: () => state.stack.length > 0 || state.tab !== 'feed' || sleepRow.isConnected,
     back: () => { if (sleepRow.isConnected) closeSleepRow(); else popView(); } });

@@ -22,7 +22,7 @@ from podcasts import Problem  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 APP_ID = 'wizard-podcasts'
-VERSION = '0.5.22'
+VERSION = '0.5.23'
 PORT = int(os.environ.get('PORT', '9207'))
 PREFIX = '/' + APP_ID
 STATIC_TYPES = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -38,12 +38,9 @@ DEV_MODE = os.environ.get('PODCASTS_DEV_MODE') == 'loopback-single-owner'  # loc
 
 # wizard.app-switches/1 (wizard-os docs/APP_SWITCHES.md). Off by default; the state lives on the box in
 # DATA/switches.json, so the app's Settings, the Tracker's Try it (through the App Manager) and every device see one state.
-# friendly-phone (issue 18), episode-media (issue 27) and phone-player (issue 30) were approved and are now always on;
-# prune_switches() drops their saved values. The endpoint stays (contract), also when the list is empty.
+# friendly-phone (issue 18), episode-media (issue 27), phone-player (issue 30) and tap-opens-page (issue 49) were approved
+# and are now always on; prune_switches() drops their saved values. The endpoint stays (contract), also when the list is empty.
 SWITCHES = [
-    {'id': 'tap-opens-page', 'name': 'Tap an episode to read about it', 'reason': 'preference', 'default': False,
-     'description': 'Tapping an episode opens its description without playing. A play button on each row and Discover card starts it.',
-     'issues': ['humanitylabs-org/wizard-podcasts#49']},
     {'id': 'sleep-timer', 'name': 'Sleep timer', 'reason': 'experimental', 'default': False,
      'description': 'A moon on the player bar and in the full player. Tap it, tap a time: the sound fades out and the episode pauses there.',
      'issues': ['humanitylabs-org/wizard-podcasts#50']},
@@ -87,7 +84,8 @@ def set_switch(switch_id, on):
 
 def prune_switches():
     """Drop saved values of switches that no longer exist (e.g. `reply`, dropped in issue 19, or
-    `friendly-phone`, `episode-media` and `phone-player`, always on since issues 18, 27 and 30), so no stale state stays."""
+    `friendly-phone`, `episode-media`, `phone-player` and `tap-opens-page`, always on since issues 18, 27, 30 and 49),
+    so no stale state stays."""
     ids = {s['id'] for s in SWITCHES}
     with _SWITCH_LOCK:
         saved = _saved_switches()

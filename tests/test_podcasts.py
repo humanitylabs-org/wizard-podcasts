@@ -1715,7 +1715,7 @@ def test_friendly_phone_pass():
     assert '  .pc-ep .pc-meta-show { flex: 1 0 100%; }' in css
     assert '  .pc-ep .pc-meta-show + .pc-meta-sep { display: none; }' in css
     assert 'calc(100vh - 556px)' in css and '@media (pointer: coarse) { .pc-link { min-height: 44px; } }' in css
-    assert "W.ready({ name: 'wizard-podcasts', version: '0.5.22' })" in js
+    assert "W.ready({ name: 'wizard-podcasts', version: '0.5.23' })" in js
     node = shutil.which('node')
     if not node:
         import pytest
@@ -2348,9 +2348,15 @@ def test_discover_episode_notes_come_from_the_feed_and_nothing_is_followed(monke
         P.write(lambda c: c.execute("DELETE FROM discover_cache WHERE key LIKE 'preview:%'"))
 
 
-def test_tap_opens_page_switch_is_off_by_default_and_linked():
+def test_tap_opens_page_switch_removed_and_saved_value_pruned():
+    """Issue 49 (switch-default): a tap always opens the page; the switch is gone and a saved value for it is pruned."""
     import server as S
-    sw = next(s for s in S.SWITCHES if s['id'] == 'tap-opens-page')
-    assert sw['default'] is False and sw['reason'] == 'preference' and sw['issues'] == ['humanitylabs-org/wizard-podcasts#49']
+    assert 'tap-opens-page' not in {s['id'] for s in S.SWITCHES}
+    (P.DATA / 'switches.json').write_text(json.dumps({'tap-opens-page': False, 'sleep-timer': True}))
+    S.prune_switches()
+    assert json.loads((P.DATA / 'switches.json').read_text()) == {'sleep-timer': True}
+    (P.DATA / 'switches.json').unlink(missing_ok=True)
+    js = (ROOT / 'web/app.js').read_text()
+    assert 'TAP_OPENS' not in js and 'tap-opens-page' not in js + (ROOT / 'README.md').read_text()
     css = (ROOT / 'web/styles.css').read_text()
     assert re.search(r'\.pc-rowplay \{[^}]*width: 44px; height: 44px;', css)
