@@ -27,6 +27,12 @@ episode's page (description, date, length, Play) without starting it, and whatev
 play button (pause while it plays) next to Skip. Discover cards do the same: a tap opens the newest episode's description,
 read from the show's feed when you open it; the card's play button previews it. Back returns to the same place in the list.
 
+`sleep-timer` (Sleep timer, #50, off): a moon on the player bar and beside the main controls. Tap it, tap 15, 30, 45 or
+60 minutes or End of episode; the moon then shows the minutes left, and the same row also has +5 min and Off. The sound
+fades over the last 10 seconds, the episode pauses and its place is saved. Real minutes at any speed; a pause keeps the
+timer, closing the player cancels it. On the phone the phone's own player keeps the timer, also with the screen off
+(Wizard Android 0.10.146, iPhone 0.1.2, wizard-ux#3453); an older phone app gets a line saying it needs an update.
+
 `phone-player` (Play through the phone's media player, #30) was approved in 0.5.14 and is always on: on the Wizard
 Android app (0.10.57 or newer, shell switch `wizard/lock-screen-player`), episodes play through the phone's own media
 player instead of the page: lock screen and notification controls with back 15 s / forward 30 s, headset buttons,

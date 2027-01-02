@@ -15,6 +15,7 @@ const audio = window.PodcastsPhonePlayer ? window.PodcastsPhonePlayer.create($('
   request: W && W.device && W.device.backgroundAudio ? (m, p) => W.device.backgroundAudio.request(m, p) : null,
   track: phoneTrack, startAt: phoneStartAt,
   skip: () => ({ back: state.settings.skip_back, forward: state.settings.skip_forward }),
+  sleep: () => sleepCommand(),
   hidden: () => document.hidden,
 }) : $('audio');
 const SPEEDS = [0.8, 1, 1.2, 1.5, 1.75, 2, 2.5, 3];
@@ -170,6 +171,10 @@ function miniDragIntent(dx, dy) {
   if (Math.abs(dx) > 12 || dy < -10) return 'none';
   return '';
 }
+// The sleep timer (issue 50): the sound fades over the last ten seconds; the moon shows the minutes left.
+const SLEEP_FADE = 10000;
+function sleepGain(left) { return left == null || left >= SLEEP_FADE ? 1 : Math.max(0, left / SLEEP_FADE); }
+function sleepLabel(end, left) { return end ? 'End' : Math.max(1, Math.ceil(left / 60000)) + 'm'; }
 /* pure:end */
 function el(tag, cls, text) {
   const n = document.createElement(tag);
@@ -322,6 +327,7 @@ new ResizeObserver(() => {
 function paint() {
   const v = currentView();
   for (const name of VIEWS) $('view-' + name).hidden = name !== v;
+  closeSleepRow();
   if (v !== 'player' && vid.on) stopVideo(vid.playing);  // leaving Now playing: the episode carries on as audio
   const app = document.querySelector('.pc-app');
   app.dataset.view = v;
@@ -1295,6 +1301,8 @@ function phoneStartAt() {
 }
 function applySwitches() {
   plNotesFor = null;
+  if (!switchOn(SLEEP) && sleep.on) setSleep(null);
+  closeSleepRow(); paintSleep();
   const v = currentView();
   if (v === 'feed' && state.shows.length) renderFeed();
   if (v === 'show' && state.show) load('show', state.show.id);
@@ -1471,6 +1479,7 @@ async function closePlayer() {
 function unloadPlayer() {
   stopVideo(false);
   audio.pause();
+  clearSleep();  // closing the player cancels the sleep timer
   audio.removeAttribute('src'); audio.load();
   state.current = null;
   $('mini').hidden = true;
@@ -1686,7 +1695,7 @@ audio.addEventListener('error', async () => {
 const mini = $('mini');
 mini.addEventListener('click', e => {
   if (mini.__dragged) return;
-  if (e.target.closest('#mini-toggle, #mini-close')) return;
+  if (e.target.closest('#mini-toggle, #mini-close, #mini-sleep')) return;
   openView('player');
 });
 $('mini-toggle').addEventListener('click', e => { e.stopPropagation(); if (!mini.__dragged) togglePlay(); });
@@ -1835,6 +1844,7 @@ function startVideo() {
     }, { once: true });
     node.addEventListener('timeupdate', () => videoTick(node.currentTime, !node.paused));
     node.addEventListener('pause', () => { videoTick(node.currentTime, false); videoSave(); });
+    node.addEventListener('ended', sleepAtEnd);
   }
   node.className = 'pc-art pc-art-xl pc-wide pc-plframe';
   vid.el = node;
@@ -1874,11 +1884,171 @@ window.addEventListener('message', e => {
   const info = d.event === 'infoDelivery' && d.info && typeof d.info === 'object' ? d.info : null;
   if (!info) return;
   const playing = typeof info.playerState === 'number' ? info.playerState === 1 : undefined;
+  if (typeof info.volume === 'number' && !sleep.faded) vid.volume = info.volume;
+  if (info.playerState === 0) sleepAtEnd();
   if (typeof info.currentTime === 'number') videoTick(info.currentTime, playing);
   else if (playing !== undefined) vid.playing = playing;
   if (playing === false) videoSave();
 });
 $('pl-video').onclick = () => { if (vid.on) stopVideo(true); else startVideo(); };
+
+// ------------------------------------------------------------------ sleep timer (issue 50, switch sleep-timer)
+// A moon on the player bar and beside the main controls: tap it, tap a time. On the phone the phone's own player keeps
+// the timer (it fades, pauses and saves with the screen off) and this page only shows what that player reports. In a
+// browser, and for video, this page keeps it. Real minutes, whatever the speed; a pause keeps it, closing cancels it.
+const SLEEP = 'sleep-timer', SLEEP_MINUTES = [15, 30, 45, 60];
+const SLEEP_LAST = 'wizard-podcasts.sleep-last', SLEEP_NOW = 'wizard-podcasts.sleep';
+const sleep = { on: false, end: false, at: 0, timer: null, faded: null };  // at: when it stops (ms), unless `end`
+const sleepRow = el('div', 'pc-sleeprow');
+sleepRow.setAttribute('role', 'group');
+sleepRow.setAttribute('aria-label', 'Sleep timer');
+
+// Real milliseconds left; null while the episode's length is unknown.
+function sleepLeft() {
+  if (!sleep.end) return Math.max(0, sleep.at - Date.now());
+  const dur = duration(), pos = vid.on ? vid.t : audio.currentTime;
+  return dur ? Math.max(0, dur - pos) * 1000 / (state.settings.speed || 1) : null;
+}
+function sleepCommand() {
+  if (!sleep.on || !switchOn(SLEEP)) return null;
+  return sleep.end ? { atEnd: true } : { afterMs: Math.max(1000, sleepLeft()) };
+}
+function keepSleep() {  // survives a reload of this window
+  try {
+    if (sleep.on) sessionStorage.setItem(SLEEP_NOW, JSON.stringify({ end: sleep.end, at: sleep.at }));
+    else sessionStorage.removeItem(SLEEP_NOW);
+  } catch (_) {}
+}
+function restoreSleep() {
+  let was = null;
+  try { was = JSON.parse(sessionStorage.getItem(SLEEP_NOW) || 'null'); } catch (_) {}
+  if (!switchOn(SLEEP) || sleep.on) return;
+  if (was && state.current && (was.end || was.at > Date.now())) { Object.assign(sleep, { on: true, end: !!was.end, at: +was.at || 0 }); sleepTick(); }
+  else keepSleep();
+}
+// choice: minutes from now, 'end' (of the episode), or null (off).
+function setSleep(choice) {
+  Object.assign(sleep, { on: choice !== null, end: choice === 'end', at: typeof choice === 'number' ? Date.now() + choice * 60000 : 0 });
+  keepSleep();
+  sleepTick();
+  if (audio.setSleep) audio.setSleep(sleepCommand() || { off: true }).catch(() => {
+    if (choice === null) return;
+    clearSleep();
+    say('The sleep timer could not be set. Update Wizard and its phone app, then try again.', 'error');
+  });
+}
+function clearSleep() {
+  sleep.on = sleep.end = false;
+  keepSleep();
+  sleepTick();
+}
+// What the phone's player says wins: after a reload, or when it ended or was set from another window.
+function readPhoneSleep() {
+  const s = vid.on || !switchOn(SLEEP) ? undefined : audio.sleep;
+  if (s === undefined || (!s && !sleep.on)) return;
+  const was = sleep.on;
+  Object.assign(sleep, { on: !!s, end: !!s && s.end, at: s && !s.end ? Date.now() + s.left : 0 });
+  if (sleep.on !== was) { keepSleep(); sleepTick(); }
+}
+function sleepTick() {
+  clearTimeout(sleep.timer);
+  const left = sleep.on ? sleepLeft() : null;
+  const here = vid.on || !audio.native;  // else the phone's player fades and stops by itself
+  if (sleep.on && !sleep.end && left <= 0) { if (here) sleepOver(); else clearSleep(); return; }
+  fade(sleep.on && here ? sleepGain(left) : 1);
+  paintSleep();
+  if (sleep.on) sleep.timer = setTimeout(sleepTick, here && left != null && left <= SLEEP_FADE ? 200 : Math.min(1000, left == null ? 1000 : Math.max(50, left - SLEEP_FADE)));
+}
+function sleepOver() {
+  const faded = sleep.faded;
+  sleep.faded = null;
+  clearSleep();
+  if (vid.on) { if (vid.playing) stopVideo(false); } else audio.pause();
+  // Full volume again only once the sound has really stopped (or at the next play).
+  sleep.faded = faded;
+  setTimeout(() => { if (!sleep.on) fade(1); }, 400);
+}
+function sleepAtEnd() { if (sleep.on && sleep.end) clearSleep(); }
+function fade(gain) {
+  if (gain === 1 && !sleep.faded) return;
+  const was = sleep.faded && sleep.faded.node === vid.el ? sleep.faded
+    : { audio: sleep.faded ? sleep.faded.audio : audio.volume, node: vid.el, video: vid.el && vid.el.tagName === 'VIDEO' ? vid.el.volume : vid.volume ?? 100 };
+  audio.volume = was.audio * gain;
+  if (vid.el && vid.el.tagName === 'VIDEO') vid.el.volume = was.video * gain;
+  else if (vid.el) vid.el.contentWindow?.postMessage(JSON.stringify({ event: 'command', func: 'setVolume', args: [Math.round(was.video * gain)], id: 1, channel: 'widget' }), YT_ORIGIN);
+  sleep.faded = gain === 1 ? null : was;
+}
+audio.addEventListener('play', () => { if (!sleep.on) fade(1); });
+audio.addEventListener('ended', sleepAtEnd);
+audio.addEventListener('timeupdate', readPhoneSleep);
+
+function paintSleep() {
+  const on = switchOn(SLEEP), left = sleep.on ? sleepLeft() : null;
+  document.querySelector('.pc-app').classList.toggle('pc-sleeps', on);
+  const text = sleep.on ? sleepLabel(sleep.end, left) : '';
+  const words = !sleep.on ? 'Sleep timer' : sleep.end ? 'Sleep timer, stops at the end of the episode' : 'Sleep timer, ' + parseInt(text, 10) + ' min left';
+  for (const b of [$('mini-sleep'), $('pl-sleep')]) {
+    b.hidden = !on;
+    setText(b.querySelector('.pc-moon-left'), text);
+    b.classList.toggle('pc-moon-on', sleep.on);
+    b.setAttribute('aria-label', words);
+    b.setAttribute('aria-expanded', String(sleepRow.isConnected));
+  }
+  const head = sleepRow.querySelector('.pc-sleep-now');
+  if (head && sleep.on) setText(head, sleepWords(left));
+}
+function sleepWords(left) { return sleep.end ? 'Stops at the end' : 'Stops in ' + parseInt(sleepLabel(false, left), 10) + ' min'; }
+function closeSleepRow() {
+  if (!sleepRow.isConnected) return;
+  sleepRow.remove();
+  paintSleep();
+}
+function openSleepRow(moon) {
+  const pick = (choice, big, small, name) => {
+    const b = el('button', 'pc-sleep-b'); b.type = 'button';
+    b.append(el('b', '', big), el('small', '', small));
+    b.setAttribute('aria-label', name);
+    b.classList.toggle('pc-sleep-last', last === String(choice));
+    b.onclick = () => {
+      try { localStorage.setItem(SLEEP_LAST, String(choice)); } catch (_) {}
+      closeSleepRow(); setSleep(choice);
+      say(choice === 'end' ? 'Stops at the end of the episode' : 'Stops in ' + choice + ' minutes');
+    };
+    return b;
+  };
+  const act = (label, run) => { const b = el('button', 'pc-sleep-act', label); b.type = 'button'; b.onclick = () => { closeSleepRow(); run(); }; return b; };
+  let last = null;
+  try { last = localStorage.getItem(SLEEP_LAST); } catch (_) {}
+  sleepRow.replaceChildren();
+  if (audio.sleepSupport === 'old') {
+    sleepRow.append(el('p', 'pc-sleep-old', 'The sleep timer needs a newer Wizard phone app. Update the app, then try again.'));
+  } else {
+    if (sleep.on) {
+      const more = act('+5 min', () => setSleep(sleepLeft() / 60000 + 5));
+      more.disabled = sleep.end;  // the end of the episode has no minutes to add to
+      const now = el('div', 'pc-sleep-run');
+      now.append(el('span', 'pc-sleep-now', sleepWords(sleepLeft())), more, act('Off', () => { setSleep(null); say('Sleep timer off'); }));
+      sleepRow.append(now);
+    }
+    const times = el('div', 'pc-sleep-times');
+    times.append(...SLEEP_MINUTES.map(m => pick(m, String(m), 'min', m + ' minutes')), pick('end', 'End', 'of episode', 'End of episode'));
+    sleepRow.append(times);
+  }
+  $('toast').hidden = true;  // it uses the same place
+  (moon.id === 'pl-sleep' ? moon.parentNode : $('dock')).append(sleepRow);
+  paintSleep();
+}
+for (const moon of [$('mini-sleep'), $('pl-sleep')]) {
+  moon.addEventListener('click', e => {
+    e.stopPropagation();
+    if (mini.__dragged) return;
+    if (sleepRow.isConnected) closeSleepRow(); else openSleepRow(moon);
+  });
+}
+document.addEventListener('pointerdown', e => {
+  if (sleepRow.isConnected && !sleepRow.contains(e.target) && !e.target.closest('.pc-moon')) closeSleepRow();
+}, true);
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSleepRow(); });
 
 // ------------------------------------------------------------------ platform
 if (!W) {
@@ -1886,7 +2056,8 @@ if (!W) {
 } else {
   W.ready({ name: 'wizard-podcasts', version: '0.5.21' });
   // Domain Back: close the page on top (show, episode, player), then Discover -> My feed; at My feed the core decides.
-  W.back.register({ canGoBack: () => state.stack.length > 0 || state.tab !== 'feed', back: () => popView() });
+  W.back.register({ canGoBack: () => state.stack.length > 0 || state.tab !== 'feed' || sleepRow.isConnected,
+    back: () => { if (sleepRow.isConnected) closeSleepRow(); else popView(); } });
 }
 // Fresh data: the page coming back (a real visibilitychange) and the shell's asks (view.onRefresh: 'visible' when the
 // window comes into view, 'focus', 'poll', 'agent') read again; a real return and a window coming into view first
@@ -1928,6 +2099,7 @@ window.addEventListener('hashchange', openLinked);
   const qs = new URLSearchParams(location.search);
   paint();
   try { await loadFeed(); } catch (e) { say(e.message, 'error'); }
+  restoreSleep();
   if (openLinked()) return;
   if (qs.get('episode')) openView('episode', +qs.get('episode'));
   else if (qs.get('show')) openView('show', +qs.get('show'));

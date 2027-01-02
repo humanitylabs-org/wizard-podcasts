@@ -44,6 +44,9 @@ SWITCHES = [
     {'id': 'tap-opens-page', 'name': 'Tap an episode to read about it', 'reason': 'preference', 'default': False,
      'description': 'Tapping an episode opens its description without playing. A play button on each row and Discover card starts it.',
      'issues': ['humanitylabs-org/wizard-podcasts#49']},
+    {'id': 'sleep-timer', 'name': 'Sleep timer', 'reason': 'experimental', 'default': False,
+     'description': 'A moon on the player bar and in the full player. Tap it, tap a time: the sound fades out and the episode pauses there.',
+     'issues': ['humanitylabs-org/wizard-podcasts#50']},
 ]
 _SWITCH_LOCK = threading.Lock()
 
