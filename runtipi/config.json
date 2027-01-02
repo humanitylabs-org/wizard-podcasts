@@ -10,8 +10,8 @@
   "categories": [
     "media"
   ],
-  "tipi_version": 54,
-  "version": "0.5.23",
+  "tipi_version": 55,
+  "version": "0.5.24",
   "source": "https://github.com/humanitylabs-org/wizard-podcasts",
   "exposable": false,
   "supported_architectures": [
@@ -19,7 +19,7 @@
     "amd64"
   ],
   "created_at": 1793370089000,
-  "updated_at": 1798879255525,
+  "updated_at": 1798884658985,
   "dynamic_config": true,
   "min_tipi_version": "4.8.0",
   "uid": 1000,

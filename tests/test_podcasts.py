@@ -1715,7 +1715,7 @@ def test_friendly_phone_pass():
     assert '  .pc-ep .pc-meta-show { flex: 1 0 100%; }' in css
     assert '  .pc-ep .pc-meta-show + .pc-meta-sep { display: none; }' in css
     assert 'calc(100vh - 556px)' in css and '@media (pointer: coarse) { .pc-link { min-height: 44px; } }' in css
-    assert "W.ready({ name: 'wizard-podcasts', version: '0.5.23' })" in js
+    assert "W.ready({ name: 'wizard-podcasts', version: '0.5.24' })" in js
     node = shutil.which('node')
     if not node:
         import pytest
@@ -1733,6 +1733,20 @@ console.log(JSON.stringify([t(600), t(D), u(D), t(2 * D), u(2 * D), t(9 * D), u(
     assert got[1] == got[1].strip() and not got[1].startswith('Yesterday') and got[2].startswith('Yesterday ')
     assert got[2].endswith(got[1]) and got[4].endswith(got[3]) and got[3] != got[4]  # weekday dropped under its heading
     assert got[5] == got[6]  # older rows keep their date
+
+
+def test_sleep_timer_switch_removed_and_saved_value_pruned():
+    """Issue 50 (switch-default): the moon is always on the player; the switch is gone and a saved value is pruned."""
+    import server as S
+    assert 'sleep-timer' not in {s['id'] for s in S.SWITCHES}
+    (P.DATA / 'switches.json').write_text(json.dumps({'sleep-timer': False}))
+    S.prune_switches()
+    assert json.loads((P.DATA / 'switches.json').read_text()) == {}
+    (P.DATA / 'switches.json').unlink(missing_ok=True)
+    js, html = (ROOT / 'web/app.js').read_text(), (ROOT / 'web/index.html').read_text()
+    assert 'switchOn' not in js and 'pc-sleeps' not in js + (ROOT / 'web/styles.css').read_text()
+    for moon in ('mini-sleep', 'pl-sleep'):
+        assert re.search(rf'id="{moon}"[^>]*>', html) and 'hidden' not in re.search(rf'id="{moon}"[^>]*>', html).group(0)
 
 
 def test_owner_switches_api_off_by_default_and_owner_only(monkeypatch):
@@ -2352,9 +2366,9 @@ def test_tap_opens_page_switch_removed_and_saved_value_pruned():
     """Issue 49 (switch-default): a tap always opens the page; the switch is gone and a saved value for it is pruned."""
     import server as S
     assert 'tap-opens-page' not in {s['id'] for s in S.SWITCHES}
-    (P.DATA / 'switches.json').write_text(json.dumps({'tap-opens-page': False, 'sleep-timer': True}))
+    (P.DATA / 'switches.json').write_text(json.dumps({'tap-opens-page': False}))
     S.prune_switches()
-    assert json.loads((P.DATA / 'switches.json').read_text()) == {'sleep-timer': True}
+    assert json.loads((P.DATA / 'switches.json').read_text()) == {}
     (P.DATA / 'switches.json').unlink(missing_ok=True)
     js = (ROOT / 'web/app.js').read_text()
     assert 'TAP_OPENS' not in js and 'tap-opens-page' not in js + (ROOT / 'README.md').read_text()

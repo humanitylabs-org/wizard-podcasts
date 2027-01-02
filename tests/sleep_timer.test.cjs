@@ -11,10 +11,10 @@ const between = (a, b) => { const i = src.indexOf(a); assert.ok(i >= 0, a); retu
 function page({ speed = 1, duration = 3600 } = {}) {
   const store = {}, node = () => ({ classList: { toggle() {} }, setAttribute() {}, querySelector: () => null, addEventListener() {}, remove() {}, isConnected: false, textContent: '' });
   const g = {
-    now: 1000000, timers: [], said: [], on: true,
+    now: 1000000, timers: [], said: [],
     state: { current: { id: 1 }, settings: { speed } }, vid: { on: false, el: null, t: 0, playing: false }, mini: {}, YT_ORIGIN: 'https://yt',
     audio: { volume: 1, paused: false, currentTime: 0, listeners: {}, pause() { this.paused = true; }, addEventListener(t, f) { (this.listeners[t] ||= []).push(f); } },
-    duration: () => duration, el: node, $: () => Object.assign(node(), { querySelector: node }), setText() {}, say: t => g.said.push(t), switchOn: () => g.on,
+    duration: () => duration, el: node, $: () => Object.assign(node(), { querySelector: node }), setText() {}, say: t => g.said.push(t),
     stopVideo() { g.vid.on = false; g.vid.el = null; },
     document: { querySelector: node, addEventListener() {} },
     sessionStorage: { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; }, removeItem: k => { delete store[k]; } },
@@ -23,7 +23,7 @@ function page({ speed = 1, duration = 3600 } = {}) {
   };
   g.Date = { now: () => g.now };
   vm.createContext(g);
-  vm.runInContext(between('const SLEEP_FADE', '/* pure:end */') + between("const SLEEP = 'sleep-timer'", '// ------------------------------------------------------------------ platform') + ';this.sleep = sleep;', g);
+  vm.runInContext(between('const SLEEP_FADE', '/* pure:end */') + between('const SLEEP_MINUTES', '// ------------------------------------------------------------------ platform') + ';this.sleep = sleep;', g);
   g.run = ms => {  // time passes, the episode plays on at its speed
     for (const end = g.now + ms; ;) {
       const next = g.timers.filter(t => t.at <= end).sort((a, b) => a.at - b.at)[0], to = next ? next.at : end;
@@ -81,5 +81,4 @@ test('a reload picks it up, an expired one or a closed player does not', () => {
   const a = back(g.now + 60000); a.restoreSleep(); assert.equal(a.sleepLabel(false, a.sleepLeft()), '29m');
   const b = back(g.now + 31 * 60000); b.restoreSleep(); assert.equal(b.sleep.on, false);
   const c = back(g.now); c.state.current = null; c.restoreSleep(); assert.equal(c.sleep.on, false);
-  const d = back(g.now); d.on = false; d.restoreSleep(); assert.equal(d.sleep.on, false); assert.equal(d.sleepCommand(), null);
 });
