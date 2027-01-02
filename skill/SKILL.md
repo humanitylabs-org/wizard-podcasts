@@ -1,7 +1,7 @@
 ---
 name: wizard-podcasts
 description: Use when the owner asks about podcasts - following a show, new episodes, what he was listening to, or episode notes.
-version: 0.5.20
+version: 0.5.21
 author: Humanity Labs
 license: MIT
 platforms: [linux, macos]
