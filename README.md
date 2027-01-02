@@ -22,7 +22,10 @@ New behaviour lands switched off. The owner turns it on in the gear (Discover) u
 WizardOS Tracker's Try it (`GET/POST /api/switches`, `wizard.app-switches/1`). The state is kept on the Wizard, so every
 device sees the same.
 
-No switches right now.
+`tap-opens-page` (Tap an episode to read about it, #49, off): tapping a row in My feed or on a show's page opens the
+episode's page (description, date, length, Play) without starting it, and whatever plays keeps playing. Every row gets a
+play button (pause while it plays) next to Skip. Discover cards do the same: a tap opens the newest episode's description,
+read from the show's feed when you open it; the card's play button previews it. Back returns to the same place in the list.
 
 `phone-player` (Play through the phone's media player, #30) was approved in 0.5.14 and is always on: on the Wizard
 Android app (0.10.57 or newer, shell switch `wizard/lock-screen-player`), episodes play through the phone's own media

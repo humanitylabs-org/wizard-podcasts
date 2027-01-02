@@ -15,6 +15,7 @@ a day; iTunes calls are spaced out to stay inside Apple's free rate limit.
 """
 from __future__ import annotations
 
+import html
 import json
 import os
 import re
@@ -1071,6 +1072,50 @@ def preview_source(feed_url):
         raise P.Problem(404, 'This show has no episode to preview.')
     return {'url': lt['url'], 'title': lt.get('title') or '', 'show': c['title'], 'artwork': c.get('artwork') or '',
             'published': lt.get('published') or 0}
+
+
+def _bare(url):
+    return re.sub(r'^https?://', '', (url or '').split('?')[0].split('#')[0])
+
+
+def match_episode(episodes, src):
+    """The feed's entry for the episode a card plays. Apple's address can differ from the feed's in its query or tracking
+    prefix, so the title decides when the address doesn't. None when the feed doesn't list it (never another episode)."""
+    for same in (lambda e: e['url'] == src['url'], lambda e: youtube.video_id(src['url']) is None and _bare(e['url']) == _bare(src['url']),
+                 lambda e: bool(key(src['title'])) and key(e['title']) == key(src['title'])):
+        hit = next((e for e in episodes if same(e)), None)
+        if hit:
+            return hit
+    return None
+
+
+def preview_episode(feed_url):
+    """A Discover card's newest episode to read before playing (issue 49): what preview_source plays, plus its notes and
+    length from the show's own feed. Read when opened; nothing is followed or saved."""
+    src = preview_source(feed_url)
+    k = 'preview:' + src['url']
+    got, fresh = cache_get(k, TTL)
+    if not fresh:
+        vid, e, failed = youtube.video_id(src['url']), None, None
+        try:
+            parsed, _r = P._fetch_feed(feed_url)
+            e = match_episode((parsed or {}).get('episodes') or [], src)
+        except (FetchError, feeds.FeedError) as err:
+            failed = err
+        if vid and not e:  # YouTube's feeds answer 404/500 now and then, and list only the last 15 videos
+            try:
+                e, failed = {'notes': feeds.sanitize_html(html.escape(youtube.video_description(vid))), 'duration': 0, 'published': 0}, None
+            except FetchError as err:
+                failed = err
+        if failed and not got:
+            raise P.Problem(502, 'Could not read the description from this show’s feed. ' + str(failed))
+        if e:
+            got = {'notes': e['notes'], 'duration': e['duration'], 'published': e['published']}
+            P.write(lambda c: c.execute("DELETE FROM discover_cache WHERE key LIKE 'preview:%' AND at < ?", (now() - 7 * 86400,)))
+            cache_put(k, got)
+    got = got or {'notes': '', 'duration': 0, 'published': 0}
+    return {'feed_url': feed_url, 'title': src['title'], 'show_title': src['show'], 'artwork': src['artwork'],
+            'published': got['published'] or src['published'], 'duration': got['duration'], 'notes_html': got['notes']}
 
 
 # ------------------------------------------------------------------ background

@@ -123,6 +123,14 @@ def _meta(page: str, prop: str) -> str:
     return html.unescape(m.group(1)) if m else ''
 
 
+def video_description(vid: str) -> str:
+    """A video's full description (plain text) from its watch page."""
+    m = re.search(r'"shortDescription":"((?:[^"\\]|\\.)*)"', _page(WATCH + vid))
+    if not m:
+        raise FetchError('YouTube did not give a description.')
+    return json.loads('"' + m.group(1) + '"')
+
+
 def resolve(text: str) -> dict:
     """-> {'channel_id', 'title', 'image', 'url', 'description'} for a YouTube channel reference."""
     ref = parse_ref(text)

@@ -39,8 +39,12 @@ DEV_MODE = os.environ.get('PODCASTS_DEV_MODE') == 'loopback-single-owner'  # loc
 # wizard.app-switches/1 (wizard-os docs/APP_SWITCHES.md). Off by default; the state lives on the box in
 # DATA/switches.json, so the app's Settings, the Tracker's Try it (through the App Manager) and every device see one state.
 # friendly-phone (issue 18), episode-media (issue 27) and phone-player (issue 30) were approved and are now always on;
-# prune_switches() drops their saved values. The endpoint stays (contract), with an empty list.
-SWITCHES = []
+# prune_switches() drops their saved values. The endpoint stays (contract), also when the list is empty.
+SWITCHES = [
+    {'id': 'tap-opens-page', 'name': 'Tap an episode to read about it', 'reason': 'preference', 'default': False,
+     'description': 'Tapping an episode opens its description without playing. A play button on each row and Discover card starts it.',
+     'issues': ['humanitylabs-org/wizard-podcasts#49']},
+]
 _SWITCH_LOCK = threading.Lock()
 
 
@@ -364,6 +368,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/discover/audio':
                 src = D.preview_source(self.query().get('feed_url', ''))
                 return self.proxy({'enclosure_url': src['url'], 'mime': ''})
+            if path == '/api/discover/episode':
+                return self.send(200, D.preview_episode(self.query().get('feed_url', '')))
             if path == '/api/taste':
                 return self.send(200, D.summary())
             if path == '/api/feed':
